@@ -94,8 +94,9 @@ export async function readGarment(model: ChatModel, cutOut: Buffer, mime = 'imag
     try {
       text = await model.json({ system: SYSTEM, prompt: PROMPT, image: { mime, data: cutOut }, schema: RESPONSE_SCHEMA });
     } catch (e) {
+      // Every model was already tried; asking again would only make the shop wait longer.
       console.warn('readGarment: model call failed', (e as Error).message);
-      continue;
+      break;
     }
     const out = parseAnswer(text);
     if (out) return out;
