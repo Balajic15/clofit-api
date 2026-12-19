@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+*.log
+coverage/
+eval/photos/*
+!eval/photos/.gitkeep

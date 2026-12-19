@@ -1,0 +1,34 @@
+[Unit]
+Description=CloFit API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=clofit
+Group=clofit
+WorkingDirectory=/opt/clofit/api
+EnvironmentFile=/etc/clofit/api.env
+Environment=NODE_ENV=production
+# Leave room for other apps on a small instance.
+Environment=NODE_OPTIONS=--max-old-space-size=300
+ExecStart=/usr/bin/node dist/server.js
+Restart=always
+RestartSec=3
+MemoryMax=450M
+TimeoutStopSec=15
+
+# The app writes no files: lock the rest of the system away from it.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

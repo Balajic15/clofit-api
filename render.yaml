@@ -1,0 +1,36 @@
+# Render blueprint for the CloFit API: the BACKUP server.
+# The main server is AWS (https://clofit.duckdns.org, see deploy/aws); the web app switches here
+# when AWS cannot be reached. Render → New → Blueprint → pick this repository.
+#
+# Use the same MONGODB_URI, JWT_SECRET and GEMINI_API_KEY as on AWS. JWT_SECRET especially:
+# a login made on one server must work on the other.
+services:
+  - type: web
+    name: clofit-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: clofit
+      - key: JWT_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-flash-latest
+      # The web app's address. Change it if Render gives the static site a different one.
+      - key: WEB_ORIGINS
+        value: https://clofit-web.onrender.com
+      - key: CONSENT_VERSION
+        value: "2026-12-19"
