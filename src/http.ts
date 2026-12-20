@@ -19,7 +19,7 @@ export function parseBody<T>(schema: ZodType<T>, body: unknown): T {
   return r.data;
 }
 
-export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (err instanceof HttpError) {
     res.status(err.status).json({ error: err.code, message: err.message });
     return;
@@ -36,9 +36,29 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     res.status(400).json({ error: 'bad_request', message: 'Body is not valid JSON' });
     return;
   }
-  console.error(err);
+  if (err?.name === 'MulterError') {
+    res.status(400).json({ error: 'bad_request', message: 'Unexpected upload' });
+    return;
+  }
+  console.error(`server error on ${req.method} ${req.route?.path ?? '?'}: ${safeError(err)}`);
   res.status(500).json({ error: 'server_error', message: 'Something went wrong' });
 };
+
+/**
+ * An error as one log line without personal data: database errors quote the values they reject
+ * (e.g. a duplicate email), and some messages carry tokens or picture data.
+ */
+export function safeError(err: unknown): string {
+  const e = err as { name?: string; code?: unknown; message?: string; stack?: string };
+  const message = String(e?.message ?? err)
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]')
+    .replace(/(Bearer\s+|hf_|eyJ)[\w.-]+/g, '[secret]')
+    .replace(/[A-Za-z0-9+/=]{100,}/g, '[data]')
+    .replace(/dup key: \{.*?\}/g, 'dup key: [redacted]')
+    .slice(0, 300);
+  const where = (e?.stack ?? '').split('\n').slice(1, 4).map((l) => l.trim()).join(' | ');
+  return `${e?.name ?? 'Error'}${e?.code !== undefined ? ` (${String(e.code)})` : ''}: ${message}${where ? ` @ ${where}` : ''}`;
+}
 
 export const noRoute: RequestHandler = (_req, res) => {
   res.status(404).json({ error: 'not_found', message: 'Not found' });

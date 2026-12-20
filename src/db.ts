@@ -76,6 +76,57 @@ export interface ChatDoc {
   updatedAt: Date;
 }
 
+export type JobKind = 'dress' | 'model';
+export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+export type JobStage = 'waiting' | 'dressing' | 'modelling' | 'retrying' | 'done';
+
+/**
+ * One AI try-on step (dress a photo, or make a 3D model of the result). Its pictures live in the
+ * private "tryon_files" bucket and are deleted when the job ends or expires, whichever is first.
+ */
+export interface TryOnJobDoc {
+  _id: ObjectId;
+  kind: JobKind;
+  status: JobStatus;
+  stage: JobStage;
+  userId?: ObjectId;
+  /** Shop tablet: everything goes 90 s after the tablet last asked about the job. */
+  tablet: boolean;
+  /** sha256 of the client's Idempotency-Key, so a repeated tap returns the same job. */
+  idemHash?: string;
+  /** The dress job a model job was made from (one model per dress job). */
+  parentId?: ObjectId;
+  input: {
+    personId?: ObjectId;
+    /** A shop item: its picture is read from the garment when the job runs. */
+    garmentId?: ObjectId;
+    /** A user's own cloth, uploaded with the job. */
+    garmentFileId?: ObjectId;
+    cutoutId?: ObjectId;
+    spec?: GarmentSpec;
+  };
+  result?: { fileId: ObjectId; mime: string; provider: string; cost: number };
+  error?: { code: string; message: string };
+  attempts: number;
+  maxAttempts: number;
+  runAfter: Date;
+  leaseUntil?: Date;
+  workerId?: string;
+  /** The day whose AI allowance this job used, so a failed job can give it back. */
+  budgetDay: string;
+  createdAt: Date;
+  updatedAt: Date;
+  startedAt?: Date;
+  finishedAt?: Date;
+  expireAt: Date;
+}
+
+export interface AiUsageDoc {
+  _id: string; // "YYYY-MM-DD:dress"
+  used: number;
+  expireAt: Date;
+}
+
 export interface Db {
   client: MongoClient;
   db: MongoDb;
@@ -86,6 +137,10 @@ export interface Db {
   looks: Collection<LookDoc>;
   chats: Collection<ChatDoc>;
   fabrics: GridFSBucket;
+  tryonJobs: Collection<TryOnJobDoc>;
+  aiUsage: Collection<AiUsageDoc>;
+  /** Shopper photos and AI results while a job lasts. Never kept past the job. */
+  tryonFiles: GridFSBucket;
 }
 
 const THIRTY_DAYS = 30 * 24 * 60 * 60;
@@ -103,6 +158,9 @@ export async function connectDb(uri: string, dbName: string): Promise<Db> {
     looks: db.collection('looks'),
     chats: db.collection('chats'),
     fabrics: new GridFSBucket(db, { bucketName: 'fabrics' }),
+    tryonJobs: db.collection('tryon_jobs'),
+    aiUsage: db.collection('ai_usage'),
+    tryonFiles: new GridFSBucket(db, { bucketName: 'tryon_files' }),
   };
   await Promise.all([
     out.users.createIndex({ email: 1 }, { unique: true }),
@@ -117,6 +175,14 @@ export async function connectDb(uri: string, dbName: string): Promise<Db> {
     out.looks.createIndex({ userId: 1, createdAt: -1 }),
     out.chats.createIndex({ userId: 1 }),
     out.chats.createIndex({ updatedAt: 1 }, { expireAfterSeconds: THIRTY_DAYS }),
+    out.tryonJobs.createIndex({ status: 1, runAfter: 1, createdAt: 1 }),
+    out.tryonJobs.createIndex({ status: 1, leaseUntil: 1 }),
+    // The sweeper deletes expired jobs and their pictures; this TTL is a backstop for the records.
+    out.tryonJobs.createIndex({ expireAt: 1 }, { expireAfterSeconds: 3600 }),
+    out.tryonJobs.createIndex({ idemHash: 1 }, { unique: true, partialFilterExpression: { idemHash: { $type: 'string' } } }),
+    out.tryonJobs.createIndex({ parentId: 1 }, { unique: true, partialFilterExpression: { parentId: { $type: 'objectId' } } }),
+    out.aiUsage.createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 }),
+    db.collection('tryon_files.files').createIndex({ 'metadata.expireAt': 1 }),
   ]);
   return out;
 }

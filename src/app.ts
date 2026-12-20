@@ -9,7 +9,7 @@ import { garmentsRouter } from './garments/garments.js';
 import { errorHandler, noRoute } from './http.js';
 import { looksRouter } from './looks/looks.js';
 import { meRouter } from './me.js';
-import { tryOnRouter } from './tryon/tryon.js';
+import { jobsRouter } from './jobs/routes.js';
 import { ordersRouter, rackRouter, shopsRouter } from './shops/shops.js';
 
 export function createApp(deps: Deps, opts: { webOrigins?: string[]; trustProxy?: boolean; log?: boolean } = {}) {
@@ -59,7 +59,7 @@ export function createApp(deps: Deps, opts: { webOrigins?: string[]; trustProxy?
   app.use('/rack', rackRouter(deps));
   app.use('/orders', ordersRouter(deps));
   app.use('/agent', agentRouter(deps));
-  app.use('/tryon', tryOnRouter(deps));
+  app.use('/v1/tryon', jobsRouter(deps));
 
   app.use(noRoute);
   app.use(errorHandler);

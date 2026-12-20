@@ -1,10 +1,15 @@
 # CloFit API
 
-Backend of CloFit, the live try-on app: Node 22, Express, MongoDB Atlas, and a Gemini Flash agent.
-The web app is in the separate `clofit-web` repository.
+Backend of CloFit, the photo try-on app: Node 22, Express, MongoDB Atlas, a Gemini Flash agent, and
+background AI try-on jobs. The web app is in the separate `clofit-web` repository.
+Architecture, known issues and the plan: [docs/AUDIT-2026-12-20.md](docs/AUDIT-2026-12-20.md).
 
-- The server never receives camera video or photos of people: only the clothing cut-out, which it sends to Gemini and does not keep.
-- The Gemini key and the database stay on the server.
+- No live video, ever. A shopper's full-body photo comes to this server only, for a try-on job
+  (`/v1/tryon`, see `src/jobs/routes.ts`); it is deleted when the job ends, and every job and picture
+  is deleted within 30 minutes (90 s after a shop tablet last asked).
+- All AI calls happen here, through `src/ai/gateway.ts` (providers in order, circuit breakers,
+  time and concurrency limits, output checks). The browser never calls an AI service.
+- Keys (Gemini, FASHN, Hugging Face) and the database stay on the server.
 - Agent tools: `read_garment`, `search_rack`, `wear`, `save_look` (`save_look` needs the user's yes). At most 6 tool calls per turn.
 
 ## Run it on your computer
@@ -24,12 +29,18 @@ Or with your own database and key: copy `.env.example` to `.env`, fill it in, th
 | `WEB_ORIGINS` | The web app's address(es), comma separated | `http://localhost:4200` locally; `https://` addresses only in production |
 | `CONSENT_VERSION` | Version of the consent text | Must match the web app; change it when the consent text changes |
 | `TRUST_PROXY` | `true` behind a proxy (Render, Caddy) | |
+| `FASHN_API_KEY` | Commercial try-on (recommended for production) | https://fashn.ai → Developer API |
+| `HF_TOKEN` | Free Hugging Face demos (development only) | huggingface.co → Settings → Access Tokens (read) |
+| `AI_DRESS_PROVIDERS`, `AI_MODEL_PROVIDERS` | Provider order, e.g. `fashn,hf-demo`; `fake` for offline demos | see `.env.example` |
+| `AI_DAILY_LIMIT` | Pictures (and 3D models) per day, all servers together | default 60 |
+
+`AI_DRESS_PROVIDERS=fake AI_MODEL_PROVIDERS=fake npm run demo` tries the whole try-on flow offline.
 
 ## Checks
 
 ```
 npm run typecheck
-npm test            # 23 tests: ownership, DELETE /me, fake images, QR codes, double-tap orders, agent rules, retention
+npm test            # 58 tests: ownership, DELETE /me, fake images, QR codes, orders, agent rules, AI failover, jobs, retention
 npm run build
 npm run eval        # after adding eval/labels.json and eval/photos/: 60 labelled clothing photos, needs 54/60
 ```

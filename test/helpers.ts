@@ -1,9 +1,11 @@
 import { deflateSync } from 'node:zlib';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
-import type { ChatModel, DressRequest, Message, ModelTurn, Picture, ToolDecl } from '../src/agent/model.js';
+import type { ChatModel, Message, ModelTurn, ToolDecl } from '../src/agent/model.js';
 import { createApp } from '../src/app.js';
-import type { HfTryOn } from '../src/tryon/hf.js';
+import { AiGateway } from '../src/ai/gateway.js';
+import type { ModelProvider, TryOnProvider } from '../src/ai/types.js';
+import { JobWorker, type WorkerOptions } from '../src/jobs/worker.js';
 import { connectDb, type Db } from '../src/db.js';
 
 export const CONSENT = 'test-consent';
@@ -23,16 +25,6 @@ export class ScriptedModel implements ChatModel {
     return next;
   }
 
-  /** What dress() answers: a picture, or an error to throw. */
-  dressReply: Picture | Error = { mime: 'image/png', data: Buffer.from('dressed') };
-  dressCalls: DressRequest[] = [];
-
-  async dress(req: DressRequest): Promise<Picture> {
-    this.dressCalls.push(req);
-    if (this.dressReply instanceof Error) throw this.dressReply;
-    return this.dressReply;
-  }
-
   async turn(req: { system: string; history: Message[]; tools: ToolDecl[] }): Promise<ModelTurn> {
     this.turnCalls.push(structuredClone(req));
     const next = this.turnReplies.shift();
@@ -46,20 +38,31 @@ export interface TestEnv {
   db: Db;
   model: ScriptedModel;
   app: ReturnType<typeof createApp>;
+  ai?: AiGateway;
+  worker?: JobWorker;
   close(): Promise<void>;
 }
 
-export async function startEnv(opts: { tryOnDailyLimit?: number; hf?: HfTryOn; hfDailyLimit?: number } = {}): Promise<TestEnv> {
+export async function startEnv(
+  opts: { dress?: TryOnProvider[]; model?: ModelProvider[]; aiDailyLimit?: number; worker?: WorkerOptions | false } = {},
+): Promise<TestEnv> {
   const mongo = await MongoMemoryServer.create();
   const db = await connectDb(mongo.getUri(), 'test');
   const model = new ScriptedModel();
-  const app = createApp({ db, jwtSecret: 'x'.repeat(40), consentVersion: CONSENT, model, rateLimits: false, tryOnDailyLimit: opts.tryOnDailyLimit, hf: opts.hf, hfDailyLimit: opts.hfDailyLimit }, { log: false });
+  const settings = { timeoutMs: 5_000, concurrency: 2, breakerThreshold: 3, breakerCoolMs: 60_000 };
+  const ai = opts.dress || opts.model ? new AiGateway((opts.dress ?? []).map((provider) => ({ provider, settings })), (opts.model ?? []).map((provider) => ({ provider, settings }))) : undefined;
+  const worker = ai && opts.worker !== false ? new JobWorker(db, ai, { pollMs: 50, sweepMs: 60_000, backoffMs: [20, 20], ...(opts.worker ?? {}) }) : undefined;
+  worker?.start();
+  const app = createApp({ db, jwtSecret: 'x'.repeat(40), consentVersion: CONSENT, model, rateLimits: false, ai, worker, aiDailyLimit: opts.aiDailyLimit }, { log: false });
   return {
     mongo,
     db,
     model,
     app,
+    ai,
+    worker,
     async close() {
+      await worker?.stop();
       await db.client.close();
       await mongo.stop();
     },

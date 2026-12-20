@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { optionalAuth } from '../auth/auth.js';
 import type { ChatDoc, Db } from '../db.js';
 import type { Deps } from '../deps.js';
-import { HttpError, parseBody } from '../http.js';
+import { HttpError, parseBody, safeError } from '../http.js';
 import { CUTOUT_LIMITS, checkImage } from '../images.js';
 import { limiter } from '../limits.js';
 import { createLook } from '../looks/looks.js';
@@ -18,10 +18,10 @@ export type { AgentEvent } from './tools.js';
 export const MAX_TOOL_CALLS = 6;
 const KEEP_MESSAGES = 40;
 
-const SYSTEM = `You are the helper in a clothes try-on app. One adult tries clothes on themselves in a live mirror.
+const SYSTEM = `You are the helper in a clothes try-on app. One adult tries clothes on by having the AI dress a photo of themselves.
 Tools:
 - search_rack finds items on the rack of the shop the user is visiting.
-- wear puts one garment on the mirror. After a search, wear the best match unless the user asked only to see a list.
+- wear picks one garment for the user to try on. After a search, wear the best match unless the user asked only to see a list.
 - save_look saves garments to the user's looks. The app asks the user to confirm, so call it only when they asked to save.
 - read_garment reads a clothing photo the user attached.
 Only suggest items that search_rack returned. Version 1 has shirts and T-shirts, kurtas, dresses and trousers.
@@ -124,7 +124,7 @@ export async function* runAgent(deps: { db: Db; model: ChatModel }, input: Agent
       }
     }
   } catch (e) {
-    console.error('agent turn failed', e);
+    console.error(`agent turn failed: ${safeError(e)}`);
     yield { type: 'error', message: 'The helper is not answering right now. Try again in a minute.' };
   }
   await saveChat(deps.db, input.userId, chat, history, pending);

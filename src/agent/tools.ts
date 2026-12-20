@@ -55,7 +55,7 @@ export const TOOL_DECLS: ToolDecl[] = [
   },
   {
     name: 'wear',
-    description: 'Puts one garment on the live mirror.',
+    description: 'Picks one garment for the user to try on with their photo.',
     parameters: { type: 'object', properties: { garmentId: { type: 'string' } }, required: ['garmentId'] },
   },
   {

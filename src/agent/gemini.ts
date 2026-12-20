@@ -1,14 +1,10 @@
 import { GoogleGenAI, type Content, type GenerateContentParameters, type GenerateContentResponse, type Part as GPart } from '@google/genai';
-import { AiUnavailableError, type ChatModel, type DressRequest, type Message, type ModelTurn, type Picture } from './model.js';
+import type { ChatModel, Message, ModelTurn } from './model.js';
 
 /** Tried in turn when the chosen model is busy, slow or retired (Google answers 503 "high demand" at peak times). */
 export const BACKUP_MODELS = ['gemini-3.5-flash', 'gemini-flash-lite-latest'];
 /** One model gets this long; then the next one is tried. Three models fit inside the app's 40 s. */
 const CALL_MS = 10_000; // Google's minimum
-/** Image models for try-on pictures, best first. */
-export const IMAGE_MODELS = ['gemini-3.1-flash-image', 'gemini-2.5-flash-image'];
-/** A try-on picture takes 10–30 s. */
-const IMAGE_CALL_MS = 60_000;
 /** A model that was busy is skipped for this long. */
 const COOL_DOWN_MS = 2 * 60_000;
 
@@ -28,11 +24,6 @@ export function isBusy(e: unknown): boolean {
   return /"code":\s*(404|408|429|5\d\d)|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE|high demand|no longer available|abort|timed? ?out/i.test(String((e as Error)?.message ?? e));
 }
 
-/** No billing on the key ("limit: 0"), or the daily quota is gone: no other model will do better soon. */
-export function isNoQuota(e: unknown): boolean {
-  return /check your plan and billing|limit:\s*0\b|billing (is )?not enabled|FreeTier/i.test(String((e as Error)?.message ?? e));
-}
-
 /** Gemini Flash behind the ChatModel interface. The key never leaves the server. */
 export class GeminiModel implements ChatModel {
   private ai: GoogleGenAI;
@@ -40,11 +31,9 @@ export class GeminiModel implements ChatModel {
   /** When each busy model may be tried again. */
   private restUntil = new Map<string, number>();
 
-  private imageModels: string[];
 
-  constructor(apiKey: string, model: string, imageModel = '') {
+  constructor(apiKey: string, model: string) {
     this.models = modelChain(model);
-    this.imageModels = [...new Set([...imageModel.split(',').map((m) => m.trim()).filter(Boolean), ...IMAGE_MODELS])];
     // v1beta: the "-latest" model names and JSON-schema output are not on v1, which this SDK calls by default.
     this.ai = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
   }
@@ -64,32 +53,6 @@ export class GeminiModel implements ChatModel {
         last = e;
       }
     }
-    throw last;
-  }
-
-  async dress(req: DressRequest): Promise<Picture> {
-    const part = (p: Picture) => ({ inlineData: { mimeType: p.mime, data: p.data.toString('base64') } });
-    const parts = [part(req.person), part(req.garment), ...(req.reference ? [part(req.reference)] : []), { text: req.prompt }];
-    let last: unknown;
-    let noQuota = 0;
-    for (const model of this.imageModels) {
-      try {
-        const res = await this.ai.models.generateContent({
-          model,
-          contents: [{ role: 'user', parts }],
-          config: { responseModalities: ['IMAGE'], httpOptions: { timeout: IMAGE_CALL_MS } },
-        });
-        const img = res.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData;
-        if (img?.data) return { mime: img.mimeType ?? 'image/png', data: Buffer.from(img.data, 'base64') };
-        last = new Error(`gemini: ${model} sent no picture (${res.candidates?.[0]?.finishReason ?? 'no reason'})`);
-      } catch (e) {
-        if (!isBusy(e)) throw e;
-        if (isNoQuota(e)) noQuota++;
-        console.warn(`gemini: ${model} could not make the picture, trying the next model`);
-        last = e;
-      }
-    }
-    if (noQuota === this.imageModels.length) throw new AiUnavailableError('The image AI is not switched on for this key');
     throw last;
   }
 

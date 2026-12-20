@@ -1,6 +1,7 @@
 import type { ObjectId } from 'mongodb';
 import type { ChatModel } from './agent/model.js';
-import type { HfTryOn } from './tryon/hf.js';
+import type { AiGateway } from './ai/gateway.js';
+import type { JobWorker } from './jobs/worker.js';
 import type { Db, Role } from './db.js';
 
 export interface Deps {
@@ -8,12 +9,12 @@ export interface Deps {
   jwtSecret: string;
   consentVersion: string;
   model: ChatModel;
-  /** Try-on pictures allowed per day (all shoppers together). Default 240. */
-  tryOnDailyLimit?: number;
-  /** The 360° look through CloFit's Hugging Face account, when a phone's own free allowance is used up. */
-  hf?: HfTryOn;
-  /** Pictures and 3D models made that way per day (the account's free allowance is small). Default 60. */
-  hfDailyLimit?: number;
+  /** The AI try-on providers. Absent: try-on is switched off. */
+  ai?: AiGateway;
+  /** Runs try-on jobs in the background; told when a job is added. */
+  worker?: JobWorker;
+  /** Dressed pictures, and separately 3D models, allowed per day across all servers. Default 60. */
+  aiDailyLimit?: number;
   /** Rate limits are on unless a test turns them off. */
   rateLimits: boolean;
 }

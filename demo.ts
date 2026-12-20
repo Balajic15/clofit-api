@@ -13,7 +13,9 @@ import { ObjectId } from 'mongodb';
 import { GeminiModel } from './src/agent/gemini.js';
 import type { ChatModel, ModelTurn } from './src/agent/model.js';
 import { createApp } from './src/app.js';
-import { hfTryOn } from './src/tryon/hf.js';
+import { buildGateway } from './src/ai/setup.js';
+import { loadAiConfig } from './src/config.js';
+import { JobWorker } from './src/jobs/worker.js';
 import { readFileSync } from 'node:fs';
 import { connectDb } from './src/db.js';
 import { storeFabric } from './src/garments/fabrics.js';
@@ -102,13 +104,11 @@ class OfflineModel implements ChatModel {
 const mongo = await MongoMemoryServer.create();
 const db = await connectDb(mongo.getUri(), 'demo');
 const model: ChatModel = process.env.GEMINI_API_KEY ? new GeminiModel(process.env.GEMINI_API_KEY, process.env.GEMINI_MODEL ?? 'gemini-flash-latest') : new OfflineModel();
-// DEMO_FAKE_DRESS=1: try-on answers with the person's own photo after a short wait, to try the 360° flow without image-AI billing.
-if (process.env.DEMO_FAKE_DRESS === '1') {
-  model.dress = async (req) => {
-    await new Promise((r) => setTimeout(r, 1500 + Math.random() * 2500));
-    return req.person;
-  };
-}
+// Try-on providers come from the same settings as the server (AI_DRESS_PROVIDERS, HF_TOKEN, FASHN_API_KEY).
+// AI_DRESS_PROVIDERS=fake AI_MODEL_PROVIDERS=fake tries the whole flow offline.
+const ai = buildGateway(loadAiConfig(process.env));
+const worker = new JobWorker(db, ai, { concurrency: 2 });
+worker.start();
 
 const ownerId = new ObjectId();
 const shopId = new ObjectId();
@@ -140,7 +140,7 @@ for (const [i, item] of RACK.entries()) {
 
 const port = Number(process.env.PORT ?? 3000);
 const app = createApp(
-  { db, jwtSecret: process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32 ? process.env.JWT_SECRET : 'demo-only-secret-'.repeat(3), consentVersion: CONSENT, model, rateLimits: false, ...(process.env.HF_TOKEN ? { hf: hfTryOn(process.env.HF_TOKEN) } : {}) },
+  { db, jwtSecret: process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32 ? process.env.JWT_SECRET : 'demo-only-secret-'.repeat(3), consentVersion: CONSENT, model, ai, worker, rateLimits: false },
   { webOrigins: (process.env.WEB_ORIGINS ?? 'http://localhost:4200').split(',') },
 );
 app.listen(port, () => {
