@@ -38,7 +38,7 @@ export interface DressRequest {
 
 export interface TryOnProvider {
   readonly name: string;
-  /** Free research demos are for development only; the gateway reports them so production can refuse them. */
+  /** False for development stand-ins (fake); the status endpoint reports it. */
   readonly commercial: boolean;
   /** US dollars per successful picture, for cost reports (0 when free). */
   readonly costPerCall: number;
@@ -53,8 +53,8 @@ export interface ModelProvider {
   model(cutout: Img, signal: AbortSignal): Promise<Img>;
 }
 
-/** FASHN's garment categories, shared by the demo and the commercial API. */
-export function fashnCategory(spec: Pick<GarmentSpec, 'shape' | 'length'>): 'tops' | 'bottoms' | 'one-pieces' {
+/** Which part of the outfit a garment replaces. */
+export function garmentCategory(spec: Pick<GarmentSpec, 'shape' | 'length'>): 'tops' | 'bottoms' | 'one-pieces' {
   if (spec.shape === 'trousers') return 'bottoms';
   if (spec.shape === 'dress') return 'one-pieces';
   if (spec.shape === 'kurta' && (spec.length === 'knee' || spec.length === 'ankle')) return 'one-pieces';

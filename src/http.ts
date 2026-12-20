@@ -52,7 +52,7 @@ export function safeError(err: unknown): string {
   const e = err as { name?: string; code?: unknown; message?: string; stack?: string };
   const message = String(e?.message ?? err)
     .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]')
-    .replace(/(Bearer\s+|hf_|eyJ)[\w.-]+/g, '[secret]')
+    .replace(/(Bearer\s+|hf_|eyJ|nvapi-|(?:sandbox_)?sk_pr_)[\w.-]+/g, '[secret]')
     .replace(/[A-Za-z0-9+/=]{100,}/g, '[data]')
     .replace(/dup key: \{.*?\}/g, 'dup key: [redacted]')
     .slice(0, 300);

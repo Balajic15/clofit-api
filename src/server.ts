@@ -12,10 +12,7 @@ const config = loadConfig();
 const db = await connectDb(config.mongoUri, config.dbName);
 const ai = buildGateway(config.ai);
 const worker = new JobWorker(db, ai, { concurrency: config.ai.workerConcurrency });
-const demoOnly = ai.health().filter((p) => !p.commercial && p.name !== 'fake');
-if (process.env.NODE_ENV === 'production' && demoOnly.length) {
-  console.warn(`ai: using free research demos (${demoOnly.map((p) => p.name).join(', ')}): not for commercial use; set FASHN_API_KEY for try-on`);
-}
+if (process.env.NODE_ENV === 'production' && !ai.canDress) console.warn('ai: no try-on provider: set PHOTOROOM_API_KEY; try-on is switched off');
 console.log(`ai: dress via [${config.ai.dress.join(', ') || 'none'}], 3D via [${config.ai.model.join(', ') || 'none'}]`);
 
 const app = createApp(

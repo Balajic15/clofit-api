@@ -104,7 +104,7 @@ class OfflineModel implements ChatModel {
 const mongo = await MongoMemoryServer.create();
 const db = await connectDb(mongo.getUri(), 'demo');
 const model: ChatModel = process.env.GEMINI_API_KEY ? new GeminiModel(process.env.GEMINI_API_KEY, process.env.GEMINI_MODEL ?? 'gemini-flash-latest') : new OfflineModel();
-// Try-on providers come from the same settings as the server (AI_DRESS_PROVIDERS, HF_TOKEN, FASHN_API_KEY).
+// Try-on providers come from the same settings as the server (AI_DRESS_PROVIDERS, PHOTOROOM_SANDBOX_KEY / PHOTOROOM_API_KEY).
 // AI_DRESS_PROVIDERS=fake AI_MODEL_PROVIDERS=fake tries the whole flow offline.
 const ai = buildGateway(loadAiConfig(process.env));
 const worker = new JobWorker(db, ai, { concurrency: 2 });

@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { AiGateway, AiUnavailable } from '../src/ai/gateway.js';
 import { fakeModel, tinyGlb } from '../src/ai/providers/fake.js';
-import { fashnTryOn } from '../src/ai/providers/fashn.js';
-import { jobError } from '../src/ai/providers/hf-demo.js';
+import { photoroomPrompt, photoroomTryOn } from '../src/ai/providers/photoroom.js';
 import { CircuitBreaker, Semaphore, TimeoutError, withTimeout } from '../src/ai/resilience.js';
-import { ProviderError, fashnCategory, type Img, type TryOnProvider } from '../src/ai/types.js';
+import { ProviderError, garmentCategory, type Img, type TryOnProvider } from '../src/ai/types.js';
 import { checkDressed, checkModel } from '../src/ai/validate.js';
 import { loadAiConfig } from '../src/config.js';
 import type { GarmentSpec } from '../src/shared/garment-spec.js';
@@ -136,67 +135,71 @@ describe('gateway', () => {
   });
 });
 
-describe('FASHN adapter (against FASHN’s documented API, with a stand-in for the network)', () => {
+describe('Photoroom adapter (against Photoroom’s documented API, with a stand-in for the network)', () => {
   type Call = { url: string; init?: RequestInit };
-  function fakeFashn(statuses: object[], runStatus = 200, runBody: object = { id: 'pred-1', error: null }) {
+  function fakePhotoroom(answer: () => Response) {
     const calls: Call[] = [];
-    const fetchFn = async (url: string, init?: RequestInit) => {
-      calls.push({ url, init });
-      if (url.endsWith('/v1/run')) return new Response(JSON.stringify(runBody), { status: runStatus });
-      return new Response(JSON.stringify(statuses.shift()), { status: 200 });
-    };
+    const fetchFn = async (url: string, init?: RequestInit) => (calls.push({ url, init }), answer());
     return { calls, fetchFn };
   }
-  const b64 = `data:image/jpeg;base64,${dressed.data.toString('base64')}`;
   const signal = new AbortController().signal;
+  const picture = () => new Response(new Uint8Array(dressed.data), { status: 200, headers: { 'content-type': 'image/jpeg' } });
 
-  it('starts tryon-v1.6 with base64 images and the short-retention option, polls, and returns the picture', async () => {
-    const f = fakeFashn([{ id: 'pred-1', status: 'in_queue' }, { id: 'pred-1', status: 'completed', output: [b64], error: null }]);
-    const out = await fashnTryOn('k', { fetchFn: f.fetchFn, pollMs: 1 }).dress({ person, garment, spec: SPEC }, signal);
-    expect(out.data.equals(dressed.data)).toBe(true);
-    const run = JSON.parse(String(f.calls[0]!.init!.body));
-    expect(run.model_name).toBe('tryon-v1.6');
-    expect(run.inputs).toMatchObject({ category: 'one-pieces', return_base64: true, num_samples: 1 });
-    expect(run.inputs.model_image).toMatch(/^data:image\/png;base64,/);
-    expect((f.calls[0]!.init!.headers as Record<string, string>).Authorization).toBe('Bearer k');
-    expect(f.calls[1]!.url).toBe('https://api.fashn.ai/v1/status/pred-1');
+  it('sends the garment, and the shopper’s photo as both model and scene, and returns the picture', async () => {
+    const f = fakePhotoroom(picture);
+    const got = await photoroomTryOn('k', { fetchFn: f.fetchFn }).dress({ person, garment, spec: SPEC }, signal);
+    expect(got).toMatchObject({ mime: 'image/jpeg' });
+    expect(got.data.equals(dressed.data)).toBe(true);
+    const call = f.calls[0]!;
+    expect(call.url).toBe('https://image-api.photoroom.com/v2/edit');
+    expect((call.init!.headers as Record<string, string>)['x-api-key']).toBe('k');
+    const form = call.init!.body as FormData;
+    expect(form.get('virtualModel.mode')).toBe('ai.auto');
+    expect(form.get('removeBackground')).toBe('false');
+    expect(form.get('referenceBox')).toBe('originalImage');
+    expect(form.get('imageFile')).toBeInstanceOf(Blob);
+    const me = Buffer.from(await (form.get('virtualModel.model.custom.imageFile') as Blob).arrayBuffer());
+    const scene = Buffer.from(await (form.get('virtualModel.scene.custom.imageFile') as Blob).arrayBuffer());
+    expect(me.equals(person.data) && scene.equals(person.data)).toBe(true);
+    expect(String(form.get('virtualModel.prompt'))).toMatch(/^Preserve the original person/);
+    expect(form.get('virtualModel.pose')).toBeNull();
   });
 
-  it('maps FASHN’s errors to what CloFit does next', async () => {
-    const pose = fakeFashn([{ id: 'p', status: 'failed', error: { name: 'PoseError', message: 'no pose' } }]);
-    await expect(fashnTryOn('k', { fetchFn: pose.fetchFn, pollMs: 1 }).dress({ person, garment, spec: SPEC }, signal)).rejects.toMatchObject({ kind: 'rejected', code: 'PoseError' });
-    const busy = fakeFashn([{ id: 'p', status: 'failed', error: { name: 'UnavailableError', message: 'overloaded' } }]);
-    await expect(fashnTryOn('k', { fetchFn: busy.fetchFn, pollMs: 1 }).dress({ person, garment, spec: SPEC }, signal)).rejects.toMatchObject({ kind: 'unavailable' });
-    const credits = fakeFashn([], 429, { error: 'OutOfCredits', message: 'none left' });
-    await expect(fashnTryOn('k', { fetchFn: credits.fetchFn }).dress({ person, garment, spec: SPEC }, signal)).rejects.toMatchObject({ kind: 'quota' });
-    const key = fakeFashn([], 401, { error: 'UnauthorizedAccess', message: 'Unauthorized: Invalid token' });
-    await expect(fashnTryOn('k', { fetchFn: key.fetchFn }).dress({ person, garment, spec: SPEC }, signal)).rejects.toMatchObject({ kind: 'config' });
+  it('maps Photoroom’s errors to what CloFit does next', async () => {
+    const answer = (status: number, message = 'x') => fakePhotoroom(() => new Response(JSON.stringify({ error: { message } }), { status })).fetchFn;
+    const run = (status: number) => photoroomTryOn('k', { fetchFn: answer(status) }).dress({ person, garment, spec: SPEC }, signal);
+    await expect(run(400)).rejects.toMatchObject({ kind: 'rejected', code: '400' });
+    await expect(run(401)).rejects.toMatchObject({ kind: 'config' });
+    await expect(run(402)).rejects.toMatchObject({ kind: 'quota' });
+    await expect(run(429)).rejects.toMatchObject({ kind: 'unavailable' });
+    await expect(run(500)).rejects.toMatchObject({ kind: 'unavailable' });
+    const notPicture = fakePhotoroom(() => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    await expect(photoroomTryOn('k', { fetchFn: notPicture.fetchFn }).dress({ person, garment, spec: SPEC }, signal)).rejects.toMatchObject({ kind: 'bad_output' });
   });
-});
 
-describe('Hugging Face demo errors and categories', () => {
-  it('treats GPU quota as "used up", a missing person as a refused photo, anything else as down', () => {
-    expect(jobError({ msg: 'process_completed', output: { error: 'You have exceeded your GPU quota' } }).kind).toBe('quota');
-    expect(jobError({ msg: 'process_completed', output: { error: 'No pose detected in the image' } }).kind).toBe('rejected');
-    expect(jobError({ msg: 'process_completed', output: { error: 'CUDA error' } }).kind).toBe('unavailable');
-  });
-  it('picks FASHN categories from the garment', () => {
-    expect(fashnCategory({ shape: 'kurta', length: 'knee' })).toBe('one-pieces');
-    expect(fashnCategory({ shape: 'kurta', length: 'hip' })).toBe('tops');
-    expect(fashnCategory({ shape: 'trousers', length: 'ankle' })).toBe('bottoms');
-    expect(fashnCategory({ shape: 'shirt', length: 'hip' })).toBe('tops');
+  it('asks to change only the part of the outfit the garment replaces', () => {
+    expect(photoroomPrompt({ shape: 'trousers', length: 'ankle' })).toMatch(/lower-body clothing to the garment.*keep the upper-body/);
+    expect(photoroomPrompt({ shape: 'shirt', length: 'hip' })).toMatch(/upper-body clothing to the garment.*keep the lower-body/);
+    expect(photoroomPrompt({ shape: 'dress', length: 'knee' })).toMatch(/only the outfit/);
+    expect(garmentCategory({ shape: 'kurta', length: 'knee' })).toBe('one-pieces');
+    expect(garmentCategory({ shape: 'kurta', length: 'hip' })).toBe('tops');
   });
 });
 
 describe('AI configuration', () => {
-  it('uses FASHN first when its key is set, then the demos', () => {
-    expect(loadAiConfig({ FASHN_API_KEY: 'f', HF_TOKEN: 'h' }).dress).toEqual(['fashn', 'hf-demo']);
-    expect(loadAiConfig({ HF_TOKEN: 'h' })).toMatchObject({ dress: ['hf-demo'], model: ['hf-demo'], dailyLimit: 60 });
+  it('uses Photoroom when its key is set, with no fallback and no 3D provider', () => {
+    expect(loadAiConfig({ PHOTOROOM_API_KEY: 'sk_pr_live' })).toMatchObject({ dress: ['photoroom'], model: [], photoroomApiKey: 'sk_pr_live', dailyLimit: 60 });
     expect(loadAiConfig({})).toMatchObject({ dress: [], model: [] });
+    expect(() => loadAiConfig({ AI_DRESS_PROVIDERS: 'photoroom,fake', PHOTOROOM_API_KEY: 'k' })).toThrow(/one provider/);
+  });
+  it('uses the free sandbox key outside production only, and refuses it in production', () => {
+    expect(loadAiConfig({ PHOTOROOM_API_KEY: 'sk_pr_live', PHOTOROOM_SANDBOX_KEY: 'sandbox_sk_pr_x' }).photoroomApiKey).toBe('sandbox_sk_pr_x');
+    expect(loadAiConfig({ NODE_ENV: 'production', PHOTOROOM_API_KEY: 'sk_pr_live', PHOTOROOM_SANDBOX_KEY: 'sandbox_sk_pr_x' }).photoroomApiKey).toBe('sk_pr_live');
+    expect(() => loadAiConfig({ NODE_ENV: 'production', PHOTOROOM_API_KEY: 'sandbox_sk_pr_x' })).toThrow(/sandbox/);
   });
   it('refuses unknown providers, missing keys, the fake provider in production, and bad numbers', () => {
-    expect(() => loadAiConfig({ AI_DRESS_PROVIDERS: 'magic' })).toThrow(/unknown providers/);
-    expect(() => loadAiConfig({ AI_DRESS_PROVIDERS: 'fashn' })).toThrow(/FASHN_API_KEY/);
+    expect(() => loadAiConfig({ AI_DRESS_PROVIDERS: 'hf-demo' })).toThrow(/unknown providers/);
+    expect(() => loadAiConfig({ AI_DRESS_PROVIDERS: 'photoroom' })).toThrow(/PHOTOROOM_API_KEY/);
     expect(() => loadAiConfig({ NODE_ENV: 'production', AI_DRESS_PROVIDERS: 'fake' })).toThrow(/development only/);
     expect(() => loadAiConfig({ AI_DAILY_LIMIT: 'lots' })).toThrow(/whole number/);
   });
@@ -206,9 +209,9 @@ describe('log lines', () => {
   it('leave out emails, tokens, picture data and rejected database values', async () => {
     const { safeError } = await import('../src/http.js');
     const line = safeError(
-      Object.assign(new Error(`E11000 duplicate key error dup key: { email: "a@b.com" } for x@y.org Bearer abc.def hf_${'x'.repeat(20)} ${'A'.repeat(150)}`), { name: 'MongoServerError', code: 11000 }),
+      Object.assign(new Error(`E11000 duplicate key error dup key: { email: "a@b.com" } for x@y.org Bearer abc.def hf_${'x'.repeat(20)} sk_pr_default_abc123 nvapi-zzz999 ${'A'.repeat(150)}`), { name: 'MongoServerError', code: 11000 }),
     );
     expect(line).toMatch(/^MongoServerError \(11000\)/);
-    for (const leak of ['a@b.com', 'x@y.org', 'abc.def', 'hf_x', 'AAAA']) expect(line).not.toContain(leak);
+    for (const leak of ['a@b.com', 'x@y.org', 'abc.def', 'hf_x', 'AAAA', 'sk_pr_', 'nvapi-']) expect(line).not.toContain(leak);
   });
 });

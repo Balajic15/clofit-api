@@ -18,16 +18,16 @@ export interface Config {
   consentVersion: string;
 }
 
-export type DressProviderName = 'fashn' | 'hf-demo' | 'fake';
-export type ModelProviderName = 'hf-demo' | 'fake';
+export type DressProviderName = 'photoroom' | 'fake';
+/** No 3D provider is in use for real shoppers: `fake` is for local demos and tests only. */
+export type ModelProviderName = 'fake';
 
 export interface AiConfig {
-  /** Tried in this order. */
+  /** One provider for real use (Photoroom); there is deliberately no fallback chain. */
   dress: DressProviderName[];
   model: ModelProviderName[];
-  hfToken: string;
-  fashnApiKey: string;
-  fashnCostUsd: number;
+  photoroomApiKey: string;
+  photoroomCostUsd: number;
   /** Dressed pictures, and separately 3D models, per day across all servers. */
   dailyLimit: number;
   /** Jobs one server runs at once. */
@@ -49,24 +49,28 @@ function int(raw: string | undefined, fallback: number, name: string, min = 0): 
   return n;
 }
 
-/** Which AI providers to use. Default: the commercial FASHN API when its key is set, then the HF demos. */
+/**
+ * Which AI providers to use. Try-on: Photoroom when a key is set. Outside production a
+ * PHOTOROOM_SANDBOX_KEY (free, watermarked) is used in place of the paid key, so local work costs
+ * nothing; production refuses sandbox keys.
+ */
 export function loadAiConfig(env: NodeJS.ProcessEnv): AiConfig {
-  const hfToken = env.HF_TOKEN ?? '';
-  const fashnApiKey = env.FASHN_API_KEY ?? '';
-  const dress = list(env.AI_DRESS_PROVIDERS, ['fashn', 'hf-demo', 'fake'] as const, 'AI_DRESS_PROVIDERS') ?? [...(fashnApiKey ? (['fashn'] as const) : []), ...(hfToken ? (['hf-demo'] as const) : [])];
-  const model = list(env.AI_MODEL_PROVIDERS, ['hf-demo', 'fake'] as const, 'AI_MODEL_PROVIDERS') ?? (hfToken ? (['hf-demo'] as const) : []);
-  if (dress.includes('fashn') && !fashnApiKey) throw new Error('AI_DRESS_PROVIDERS lists fashn but FASHN_API_KEY is empty');
-  if ((dress.includes('hf-demo') || model.includes('hf-demo')) && !hfToken) throw new Error('hf-demo is listed but HF_TOKEN is empty');
-  if (env.NODE_ENV === 'production' && (dress.includes('fake') || model.includes('fake'))) throw new Error('The fake AI provider is for development only');
-  const fashnCostUsd = Number(env.FASHN_COST_USD ?? 0.075);
-  if (!Number.isFinite(fashnCostUsd) || fashnCostUsd < 0) throw new Error('FASHN_COST_USD must be a number');
+  const production = env.NODE_ENV === 'production';
+  const photoroomApiKey = (!production && env.PHOTOROOM_SANDBOX_KEY) || env.PHOTOROOM_API_KEY || '';
+  const dress = list(env.AI_DRESS_PROVIDERS, ['photoroom', 'fake'] as const, 'AI_DRESS_PROVIDERS') ?? (photoroomApiKey ? (['photoroom'] as const) : []);
+  const model = list(env.AI_MODEL_PROVIDERS, ['fake'] as const, 'AI_MODEL_PROVIDERS') ?? [];
+  if (dress.length > 1) throw new Error('AI_DRESS_PROVIDERS takes one provider');
+  if (dress.includes('photoroom') && !photoroomApiKey) throw new Error('AI_DRESS_PROVIDERS lists photoroom but PHOTOROOM_API_KEY is empty');
+  if (production && photoroomApiKey.startsWith('sandbox_')) throw new Error('PHOTOROOM_API_KEY is a sandbox key: it watermarks every picture; use the live key in production');
+  if (production && (dress.includes('fake') || model.includes('fake'))) throw new Error('The fake AI provider is for development only');
+  const photoroomCostUsd = Number(env.PHOTOROOM_COST_USD ?? 0.1);
+  if (!Number.isFinite(photoroomCostUsd) || photoroomCostUsd < 0) throw new Error('PHOTOROOM_COST_USD must be a number');
   return {
     dress: [...dress],
     model: [...model],
-    hfToken,
-    fashnApiKey,
-    fashnCostUsd,
-    dailyLimit: int(env.AI_DAILY_LIMIT ?? env.HF_DAILY_LIMIT, 60, 'AI_DAILY_LIMIT'),
+    photoroomApiKey,
+    photoroomCostUsd,
+    dailyLimit: int(env.AI_DAILY_LIMIT, 60, 'AI_DAILY_LIMIT'),
     workerConcurrency: int(env.AI_WORKER_CONCURRENCY, 2, 'AI_WORKER_CONCURRENCY', 1),
   };
 }
