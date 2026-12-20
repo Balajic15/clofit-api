@@ -3,6 +3,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import type { ChatModel, DressRequest, Message, ModelTurn, Picture, ToolDecl } from '../src/agent/model.js';
 import { createApp } from '../src/app.js';
+import type { HfTryOn } from '../src/tryon/hf.js';
 import { connectDb, type Db } from '../src/db.js';
 
 export const CONSENT = 'test-consent';
@@ -48,11 +49,11 @@ export interface TestEnv {
   close(): Promise<void>;
 }
 
-export async function startEnv(opts: { tryOnDailyLimit?: number } = {}): Promise<TestEnv> {
+export async function startEnv(opts: { tryOnDailyLimit?: number; hf?: HfTryOn; hfDailyLimit?: number } = {}): Promise<TestEnv> {
   const mongo = await MongoMemoryServer.create();
   const db = await connectDb(mongo.getUri(), 'test');
   const model = new ScriptedModel();
-  const app = createApp({ db, jwtSecret: 'x'.repeat(40), consentVersion: CONSENT, model, rateLimits: false, tryOnDailyLimit: opts.tryOnDailyLimit }, { log: false });
+  const app = createApp({ db, jwtSecret: 'x'.repeat(40), consentVersion: CONSENT, model, rateLimits: false, tryOnDailyLimit: opts.tryOnDailyLimit, hf: opts.hf, hfDailyLimit: opts.hfDailyLimit }, { log: false });
   return {
     mongo,
     db,

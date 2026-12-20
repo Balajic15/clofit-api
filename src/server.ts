@@ -1,6 +1,7 @@
 import { GeminiModel } from './agent/gemini.js';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
+import { hfTryOn } from './tryon/hf.js';
 import { connectDb } from './db.js';
 
 process.on('unhandledRejection', (e) => console.error('unhandled rejection', e));
@@ -14,6 +15,7 @@ const app = createApp(
     consentVersion: config.consentVersion,
     model: new GeminiModel(config.geminiApiKey, config.geminiModel, config.geminiImageModel),
     tryOnDailyLimit: config.tryOnDailyLimit,
+    ...(config.hfToken ? { hf: hfTryOn(config.hfToken), hfDailyLimit: config.hfDailyLimit } : {}),
     rateLimits: true,
   },
   { webOrigins: config.webOrigins, trustProxy: ['1', 'true'].includes(process.env.TRUST_PROXY ?? '') },

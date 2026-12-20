@@ -16,6 +16,8 @@ export interface Config {
   geminiImageModel: string;
   /** Try-on pictures allowed per day across all shoppers, to cap the cost. */
   tryOnDailyLimit: number;
+  hfToken: string;
+  hfDailyLimit: number;
   webOrigins: string[];
   consentVersion: string;
 }
@@ -38,6 +40,8 @@ export function loadConfig(): Config {
     geminiModel: process.env.GEMINI_MODEL ?? 'gemini-flash-latest',
     geminiImageModel: process.env.GEMINI_IMAGE_MODEL ?? '',
     tryOnDailyLimit: Number(process.env.TRYON_DAILY_LIMIT ?? 240),
+    hfToken: process.env.HF_TOKEN ?? '',
+    hfDailyLimit: Number(process.env.HF_DAILY_LIMIT ?? 60),
     webOrigins,
     consentVersion: process.env.CONSENT_VERSION ?? '2026-12-19',
   };

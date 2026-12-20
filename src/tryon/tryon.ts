@@ -10,6 +10,7 @@ import { HttpError, notFound, parseBody } from '../http.js';
 import { PERSON_LIMITS, checkImage } from '../images.js';
 import { limiter } from '../limits.js';
 import type { GarmentSpec } from '../shared/garment-spec.js';
+import { HfQuotaError } from './hf.js';
 
 export const VIEWS = ['front', 'front-left', 'left', 'back-left', 'back', 'back-right', 'right', 'front-right'] as const;
 export type View = (typeof VIEWS)[number];
@@ -88,6 +89,47 @@ export class DailyBudget {
 export function tryOnRouter(deps: Deps): Router {
   const r = Router();
   const budget = new DailyBudget(deps.tryOnDailyLimit ?? 240);
+
+  // ---- The 360° look through CloFit's Hugging Face account (only when the phone's own allowance is used up) ----
+  const hfBudget = new DailyBudget(deps.hfDailyLimit ?? 60);
+  const hfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: PERSON_LIMITS.maxBytes, files: 1, fields: 3 } });
+  const hfFields = z.object({ garmentId: z.string().min(1).max(40), token: z.string().min(1).max(100).optional() });
+  const hfCall = async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (!deps.hf) throw new HttpError(503, 'tryon_off', 'Today’s free AI try-ons are used up. Please try again tomorrow.');
+    if (!hfBudget.take()) throw new HttpError(503, 'tryon_busy', 'Today’s free AI try-ons are used up. Please try again tomorrow.');
+    try {
+      return await fn();
+    } catch (e) {
+      hfBudget.giveBack();
+      if (e instanceof HfQuotaError) throw new HttpError(503, 'tryon_busy', 'Today’s free AI try-ons are used up. Please try again tomorrow.');
+      console.error('tryon/hf:', (e as Error).message?.slice(0, 200));
+      throw new HttpError(502, 'tryon_failed', 'The AI demo could not finish. Please try again.');
+    }
+  };
+  const send = (res: import('express').Response, out: { mime: string; data: Buffer }) => {
+    res.setHeader('Content-Type', out.mime);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(out.data);
+  };
+
+  // multipart "person" + garmentId + token: the photo dressed by FASHN. Nothing is stored.
+  r.post('/hf/dress', limiter(deps, { windowMs: 60 * 60 * 1000, limit: 6 }), optionalAuth(deps), hfUpload.single('person'), async (req, res) => {
+    const body = parseBody(hfFields, req.body ?? {});
+    const mime = await checkImage(req.file?.buffer, PERSON_LIMITS);
+    const id = parseId(body.garmentId);
+    const g = id ? await deps.db.garments.findOne({ _id: id }) : null;
+    if (!g?.photoId || !(await canSeeGarment(deps.db, g, { userId: req.user?.id, rackToken: body.token }))) throw notFound();
+    const garment = await readFile(deps.db, g.photoId);
+    if (!garment) throw notFound();
+    send(res, await hfCall(() => deps.hf!.dress({ mime, data: req.file!.buffer }, garment, g.spec)));
+  });
+
+  // multipart "cutout" (the dressed person on a clear background): a 3D model (GLB). Nothing is stored.
+  r.post('/hf/model', limiter(deps, { windowMs: 60 * 60 * 1000, limit: 6 }), hfUpload.single('cutout'), async (req, res) => {
+    const mime = await checkImage(req.file?.buffer, PERSON_LIMITS);
+    send(res, await hfCall(() => deps.hf!.model({ mime, data: req.file!.buffer })));
+  });
 
   // multipart: "person" = the shopper's photo, "reference" (optional) = the dressed front view,
   // fields garmentId, token (a shop's rack code) and view. Nothing is stored.
