@@ -91,7 +91,7 @@ describe('realistic try-on', () => {
 
 describe('try-on pieces', () => {
   it('asks for only the top, only the legs, or the whole outfit', () => {
-    const base = { baseColor: '#ffffff', surface: 'pattern' as const, leg: 'straight' as const };
+    const base = { baseColor: '#ffffff', surface: 'pattern' as const, leg: 'straight' as const, confidence: 0.9, unsure: [] };
     expect(dressPrompt({ ...base, shape: 'kurta', sleeve: 'elbow', length: 'knee' }, 'front', { garmentIsPhoto: true, hasReference: false })).toMatch(/only their top/);
     expect(dressPrompt({ ...base, shape: 'trousers', sleeve: 'none', length: 'ankle' }, 'left', { garmentIsPhoto: true, hasReference: false })).toMatch(/only what they wear on their legs/);
     const d = dressPrompt({ ...base, shape: 'dress', sleeve: 'none', length: 'ankle' }, 'back', { garmentIsPhoto: true, hasReference: true });
