@@ -104,5 +104,24 @@ describe('uploads', () => {
     expect(res.body.spec.shape).toBe('kurta');
     expect(res.body.needsConfirmation).toBe(false);
     expect((await env.db.fabrics.find({}).toArray()).length).toBe(before.length);
+    expect(res.body.couldNotRead).toBe(false);
+  });
+
+  it('tries again when the AI is busy, and says plainly when it still cannot read the picture', async () => {
+    const a = await register(env);
+    const busy = () => new Error('{"error":{"code":503,"status":"UNAVAILABLE"}}');
+    const go = () => request(env.app).post('/garments/read').set(a.auth).attach('cutout', makePng(), { filename: 'c.png', contentType: 'image/png' });
+
+    env.model.jsonReplies.push(busy(), JSON.stringify({ verdict: 'garment', ...SPEC }));
+    const second = await go();
+    expect(second.body.spec.shape).toBe('kurta');
+    expect(second.body.couldNotRead).toBe(false);
+
+    env.model.jsonReplies.push(busy(), busy());
+    const none = await go();
+    expect(none.status).toBe(200);
+    expect(none.body.couldNotRead).toBe(true);
+    expect(none.body.needsConfirmation).toBe(true);
+    expect(none.body.spec.unsure).toEqual(['shape', 'sleeve', 'length']);
   });
 });

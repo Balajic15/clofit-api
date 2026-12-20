@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
-import { readGarment, NOT_SUPPORTED_TEXT } from '../agent/read-garment.js';
+import { couldNotRead, readGarment, NOT_SUPPORTED_TEXT } from '../agent/read-garment.js';
 import { optionalAuth, requireAuth } from '../auth/auth.js';
 import { parseId, type GarmentDoc } from '../db.js';
 import type { Deps } from '../deps.js';
@@ -71,7 +71,7 @@ export function garmentsRouter(deps: Deps): Router {
       res.json({ notSupported: out.notSupported, message: NOT_SUPPORTED_TEXT[out.notSupported] });
       return;
     }
-    res.json({ spec: out, needsConfirmation: needsConfirmation(out) });
+    res.json({ spec: out, needsConfirmation: needsConfirmation(out), couldNotRead: couldNotRead(out) });
   });
 
   r.get('/', auth, async (req, res) => {
