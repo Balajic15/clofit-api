@@ -3,14 +3,14 @@ import multer from 'multer';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { readGarment, NOT_SUPPORTED_TEXT } from '../agent/read-garment.js';
-import { requireAuth } from '../auth/auth.js';
+import { optionalAuth, requireAuth } from '../auth/auth.js';
 import { parseId, type GarmentDoc } from '../db.js';
 import type { Deps } from '../deps.js';
 import { HttpError, notFound, parseBody } from '../http.js';
 import { CUTOUT_LIMITS, FABRIC_LIMITS, checkImage } from '../images.js';
 import { limiter } from '../limits.js';
 import { fitToShape, garmentSpecSchema, needsConfirmation } from '../shared/garment-spec.js';
-import { deleteFabric, storeFabric } from './fabrics.js';
+import { canSeeGarment, deleteFabric, storeFabric } from './fabrics.js';
 
 export const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'] as const;
 
@@ -53,6 +53,7 @@ export function garmentView(g: GarmentDoc, rackToken?: string) {
     spec: g.spec,
     tileCm: g.tileCm ?? 0,
     hasPhoto: !!g.photoId,
+    ...(g.photoId ? { photoUrl: `/garments/${g._id.toHexString()}/photo${rackToken ? `?t=${encodeURIComponent(rackToken)}` : ''}` } : {}),
     fabricUrl: `/fabrics/${g.fabricId.toHexString()}${rackToken ? `?t=${encodeURIComponent(rackToken)}` : ''}`,
     ...(g.shopId ? { shopId: g.shopId, price: g.price, rack: g.rack, sizes: g.sizes, tags: g.tags ?? [] } : {}),
   };
@@ -141,6 +142,26 @@ export function garmentsRouter(deps: Deps): Router {
     const updated = await deps.db.garments.findOneAndUpdate({ _id: id, ownerId: req.user!.id }, { $set: set }, { returnDocument: 'after' });
     if (!updated) throw notFound();
     res.json(garmentView(updated));
+  });
+
+  // The whole-garment picture, for the 360° look: the owner, or a visitor with the shop's code.
+  r.get('/:id/photo', optionalAuth(deps), async (req, res) => {
+    const id = parseId(req.params.id);
+    const g = id ? await deps.db.garments.findOne({ _id: id }) : null;
+    const rackToken = typeof req.query.t === 'string' ? req.query.t : undefined;
+    if (!g?.photoId || !(await canSeeGarment(deps.db, g, { userId: req.user?.id, rackToken }))) throw notFound();
+    const file = await deps.db.fabrics.find({ _id: g.photoId }).next();
+    if (!file) throw notFound();
+    res.setHeader('Content-Type', (file.metadata?.mime as string) ?? 'application/octet-stream');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    deps.db.fabrics
+      .openDownloadStream(g.photoId)
+      .on('error', () => {
+        if (!res.headersSent) res.status(404).json({ error: 'not_found', message: 'Not found' });
+        else res.destroy();
+      })
+      .pipe(res);
   });
 
   // Adds or replaces the whole-garment picture of an item saved before pictures were kept.

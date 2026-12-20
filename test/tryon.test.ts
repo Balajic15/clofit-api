@@ -27,6 +27,13 @@ describe('realistic try-on', () => {
     const photo = makePng(30, 50, [250, 250, 250]);
     const item = await addRackItem(env, owner.auth, { name: 'White kurta' }, photo);
     expect(item.hasPhoto).toBe(true);
+    // The shop's visitors can fetch the whole-garment picture through the rack; strangers cannot.
+    const rack = await request(env.app).get(`/rack/${shop.qrToken}`);
+    const photoUrl = rack.body.items[0].photoUrl as string;
+    const got = await request(env.app).get(photoUrl).buffer(true);
+    expect(got.status).toBe(200);
+    expect(Buffer.from(got.body).equals(photo)).toBe(true);
+    expect((await request(env.app).get(photoUrl.split('?')[0]!)).status).toBe(404);
     env.model.dressCalls = [];
 
     const ok = await dress({ garmentId: item.id, token: shop.qrToken, view: 'back' }, { reference: makePng(4, 4) });
