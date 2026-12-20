@@ -100,6 +100,13 @@ class OfflineModel implements ChatModel {
 const mongo = await MongoMemoryServer.create();
 const db = await connectDb(mongo.getUri(), 'demo');
 const model: ChatModel = process.env.GEMINI_API_KEY ? new GeminiModel(process.env.GEMINI_API_KEY, process.env.GEMINI_MODEL ?? 'gemini-flash-latest') : new OfflineModel();
+// DEMO_FAKE_DRESS=1: try-on answers with the person's own photo after a short wait, to try the 360° flow without image-AI billing.
+if (process.env.DEMO_FAKE_DRESS === '1') {
+  model.dress = async (req) => {
+    await new Promise((r) => setTimeout(r, 1500 + Math.random() * 2500));
+    return req.person;
+  };
+}
 
 const ownerId = new ObjectId();
 const shopId = new ObjectId();

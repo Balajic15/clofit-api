@@ -12,7 +12,8 @@ const app = createApp(
     db,
     jwtSecret: config.jwtSecret,
     consentVersion: config.consentVersion,
-    model: new GeminiModel(config.geminiApiKey, config.geminiModel),
+    model: new GeminiModel(config.geminiApiKey, config.geminiModel, config.geminiImageModel),
+    tryOnDailyLimit: config.tryOnDailyLimit,
     rateLimits: true,
   },
   { webOrigins: config.webOrigins, trustProxy: ['1', 'true'].includes(process.env.TRUST_PROXY ?? '') },
@@ -20,8 +21,10 @@ const app = createApp(
 
 const server = app.listen(config.port, () => console.log(`CloFit API listening on port ${config.port}`));
 // Streamed agent replies can take a while; keep sockets open past the default.
-server.headersTimeout = 65_000;
+// Try-on pictures can take up to a minute or two.
+server.headersTimeout = 125_000;
 server.keepAliveTimeout = 61_000;
+server.requestTimeout = 180_000;
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => {

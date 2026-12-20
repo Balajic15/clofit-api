@@ -14,7 +14,9 @@ import { deleteFabric, storeFabric } from './fabrics.js';
 
 export const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'] as const;
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: CUTOUT_LIMITS.maxBytes, files: 1, fields: 4 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: CUTOUT_LIMITS.maxBytes, files: 2, fields: 4 } });
+const fabricAndPhoto = upload.fields([{ name: 'fabric', maxCount: 1 }, { name: 'photo', maxCount: 1 }]);
+type Files = Record<string, Express.Multer.File[] | undefined>;
 
 const shopFields = {
   price: z.number().int().min(0).max(10_000_000),
@@ -50,6 +52,7 @@ export function garmentView(g: GarmentDoc, rackToken?: string) {
     name: g.name,
     spec: g.spec,
     tileCm: g.tileCm ?? 0,
+    hasPhoto: !!g.photoId,
     fabricUrl: `/fabrics/${g.fabricId.toHexString()}${rackToken ? `?t=${encodeURIComponent(rackToken)}` : ''}`,
     ...(g.shopId ? { shopId: g.shopId, price: g.price, rack: g.rack, sizes: g.sizes, tags: g.tags ?? [] } : {}),
   };
@@ -80,8 +83,12 @@ export function garmentsRouter(deps: Deps): Router {
     res.json(list.map((g) => garmentView(g)));
   });
 
-  // multipart: "fabric" = the fabric picture, "data" = JSON with name, spec and shop fields.
-  r.post('/', auth, upload.single('fabric'), async (req, res) => {
+  // multipart: "fabric" = the fabric picture, "photo" (optional) = the whole garment cut out,
+  // "data" = JSON with name, spec and shop fields.
+  r.post('/', auth, fabricAndPhoto, async (req, res) => {
+    const files = (req.files ?? {}) as Files;
+    const fabric = files['fabric']?.[0];
+    const photo = files['photo']?.[0];
     let raw: unknown;
     try {
       raw = JSON.parse(String(req.body?.data ?? ''));
@@ -89,7 +96,8 @@ export function garmentsRouter(deps: Deps): Router {
       throw new HttpError(400, 'bad_request', 'Field "data" must be JSON');
     }
     const body = parseBody(createSchema, raw);
-    const mime = await checkImage(req.file?.buffer, FABRIC_LIMITS);
+    const mime = await checkImage(fabric?.buffer, FABRIC_LIMITS);
+    const photoMime = photo ? await checkImage(photo.buffer, CUTOUT_LIMITS) : undefined;
     let shopId: ObjectId | undefined;
     if (body.forShop) {
       if (req.user!.role !== 'shop') throw new HttpError(403, 'forbidden', 'Only shop accounts can add rack items');
@@ -97,12 +105,14 @@ export function garmentsRouter(deps: Deps): Router {
       if (!shop) throw new HttpError(409, 'no_shop', 'Create your shop first');
       shopId = shop._id;
     }
-    const fabricId = await storeFabric(deps.db, req.user!.id, req.file!.buffer, mime);
+    const fabricId = await storeFabric(deps.db, req.user!.id, fabric!.buffer, mime);
+    const photoId = photo && photoMime ? await storeFabric(deps.db, req.user!.id, photo.buffer, photoMime, 'photo') : undefined;
     const doc: GarmentDoc = {
       _id: new ObjectId(),
       ownerId: req.user!.id,
       spec: fitToShape(body.spec),
       fabricId,
+      ...(photoId ? { photoId } : {}),
       name: body.name,
       tileCm: body.tileCm,
       createdAt: new Date(),
@@ -113,6 +123,7 @@ export function garmentsRouter(deps: Deps): Router {
     } catch (e) {
       // Do not leave a fabric file with no garment.
       await deleteFabric(deps.db, fabricId);
+      if (photoId) await deleteFabric(deps.db, photoId);
       throw e;
     }
     res.status(201).json(garmentView(doc));
@@ -132,12 +143,30 @@ export function garmentsRouter(deps: Deps): Router {
     res.json(garmentView(updated));
   });
 
+  // Adds or replaces the whole-garment picture of an item saved before pictures were kept.
+  r.put('/:id/photo', auth, upload.single('photo'), async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) throw notFound();
+    const g = await deps.db.garments.findOne({ _id: id, ownerId: req.user!.id });
+    if (!g) throw notFound();
+    const mime = await checkImage(req.file?.buffer, CUTOUT_LIMITS);
+    const photoId = await storeFabric(deps.db, req.user!.id, req.file!.buffer, mime, 'photo');
+    const updated = await deps.db.garments.findOneAndUpdate({ _id: id, ownerId: req.user!.id }, { $set: { photoId } }, { returnDocument: 'after' });
+    if (g.photoId) await deleteFabric(deps.db, g.photoId);
+    if (!updated) {
+      await deleteFabric(deps.db, photoId);
+      throw notFound();
+    }
+    res.json(garmentView(updated));
+  });
+
   r.delete('/:id', auth, async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) throw notFound();
     const g = await deps.db.garments.findOneAndDelete({ _id: id, ownerId: req.user!.id });
     if (!g) throw notFound();
     await deleteFabric(deps.db, g.fabricId);
+    if (g.photoId) await deleteFabric(deps.db, g.photoId);
     await deps.db.looks.updateMany({ garmentIds: g._id }, { $pull: { garmentIds: g._id } });
     res.status(204).end();
   });

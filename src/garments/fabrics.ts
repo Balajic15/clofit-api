@@ -7,8 +7,8 @@ import type { Deps } from '../deps.js';
 import { notFound } from '../http.js';
 import type { ImageType } from '../images.js';
 
-export async function storeFabric(db: Db, ownerId: ObjectId, data: Buffer, mime: ImageType): Promise<ObjectId> {
-  const up = db.fabrics.openUploadStream('fabric', { metadata: { ownerId, mime } });
+export async function storeFabric(db: Db, ownerId: ObjectId, data: Buffer, mime: ImageType, kind: 'fabric' | 'photo' = 'fabric'): Promise<ObjectId> {
+  const up = db.fabrics.openUploadStream(kind, { metadata: { ownerId, mime } });
   await new Promise<void>((resolve, reject) => {
     Readable.from([data]).pipe(up).on('finish', () => resolve()).on('error', reject);
   });
@@ -21,6 +21,14 @@ export async function deleteFabric(db: Db, id: ObjectId): Promise<void> {
   } catch {
     // Already gone.
   }
+}
+
+export async function readFile(db: Db, id: ObjectId): Promise<{ mime: string; data: Buffer } | null> {
+  const file = await db.fabrics.find({ _id: id }).next();
+  if (!file) return null;
+  const chunks: Buffer[] = [];
+  for await (const c of db.fabrics.openDownloadStream(id)) chunks.push(c as Buffer);
+  return { mime: (file.metadata?.mime as string) ?? 'image/png', data: Buffer.concat(chunks) };
 }
 
 /** True when the requester may see this garment's fabric picture. */

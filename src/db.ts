@@ -28,6 +28,8 @@ export interface GarmentDoc {
   shopId?: ObjectId;
   spec: GarmentSpec;
   fabricId: ObjectId;
+  /** The whole garment, cut out of the shop's photo, for realistic try-on. Older items have none. */
+  photoId?: ObjectId;
   name: string;
   tileCm?: number;
   price?: number; // whole rupees, shop items only

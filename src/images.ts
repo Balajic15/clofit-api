@@ -34,5 +34,7 @@ export async function checkImage(
 
 /** Fabric pictures: at most 512 × 512 and 150 KB. */
 export const FABRIC_LIMITS = { maxBytes: 150 * 1024, maxSide: 512 };
+/** A shopper's photo for try-on: sent to the image AI, never stored. */
+export const PERSON_LIMITS = { maxBytes: 1536 * 1024, maxSide: 1600 };
 /** Clothing cut-outs sent to the agent: never stored. */
 export const CUTOUT_LIMITS = { maxBytes: 1536 * 1024, maxSide: 1600 };

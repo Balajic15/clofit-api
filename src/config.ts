@@ -13,6 +13,9 @@ export interface Config {
   jwtSecret: string;
   geminiApiKey: string;
   geminiModel: string;
+  geminiImageModel: string;
+  /** Try-on pictures allowed per day across all shoppers, to cap the cost. */
+  tryOnDailyLimit: number;
   webOrigins: string[];
   consentVersion: string;
 }
@@ -33,6 +36,8 @@ export function loadConfig(): Config {
     jwtSecret,
     geminiApiKey: need('GEMINI_API_KEY'),
     geminiModel: process.env.GEMINI_MODEL ?? 'gemini-flash-latest',
+    geminiImageModel: process.env.GEMINI_IMAGE_MODEL ?? '',
+    tryOnDailyLimit: Number(process.env.TRYON_DAILY_LIMIT ?? 240),
     webOrigins,
     consentVersion: process.env.CONSENT_VERSION ?? '2026-12-19',
   };

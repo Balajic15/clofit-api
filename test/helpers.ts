@@ -1,7 +1,7 @@
 import { deflateSync } from 'node:zlib';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
-import type { ChatModel, Message, ModelTurn, ToolDecl } from '../src/agent/model.js';
+import type { ChatModel, DressRequest, Message, ModelTurn, Picture, ToolDecl } from '../src/agent/model.js';
 import { createApp } from '../src/app.js';
 import { connectDb, type Db } from '../src/db.js';
 
@@ -22,6 +22,16 @@ export class ScriptedModel implements ChatModel {
     return next;
   }
 
+  /** What dress() answers: a picture, or an error to throw. */
+  dressReply: Picture | Error = { mime: 'image/png', data: Buffer.from('dressed') };
+  dressCalls: DressRequest[] = [];
+
+  async dress(req: DressRequest): Promise<Picture> {
+    this.dressCalls.push(req);
+    if (this.dressReply instanceof Error) throw this.dressReply;
+    return this.dressReply;
+  }
+
   async turn(req: { system: string; history: Message[]; tools: ToolDecl[] }): Promise<ModelTurn> {
     this.turnCalls.push(structuredClone(req));
     const next = this.turnReplies.shift();
@@ -38,11 +48,11 @@ export interface TestEnv {
   close(): Promise<void>;
 }
 
-export async function startEnv(): Promise<TestEnv> {
+export async function startEnv(opts: { tryOnDailyLimit?: number } = {}): Promise<TestEnv> {
   const mongo = await MongoMemoryServer.create();
   const db = await connectDb(mongo.getUri(), 'test');
   const model = new ScriptedModel();
-  const app = createApp({ db, jwtSecret: 'x'.repeat(40), consentVersion: CONSENT, model, rateLimits: false }, { log: false });
+  const app = createApp({ db, jwtSecret: 'x'.repeat(40), consentVersion: CONSENT, model, rateLimits: false, tryOnDailyLimit: opts.tryOnDailyLimit }, { log: false });
   return {
     mongo,
     db,
@@ -108,14 +118,16 @@ export const SPEC = {
   unsure: [],
 } as const;
 
-export async function addGarment(env: TestEnv, auth: Record<string, string>, extra: Record<string, unknown> = {}) {
-  const res = await request(env.app)
+export async function addGarment(env: TestEnv, auth: Record<string, string>, extra: Record<string, unknown> = {}, photo?: Buffer) {
+  let q = request(env.app)
     .post('/garments')
     .set(auth)
     .field('data', JSON.stringify({ name: 'Blue kurta', spec: SPEC, ...extra }))
     .attach('fabric', makePng(), { filename: 'fabric.png', contentType: 'image/png' });
+  if (photo) q = q.attach('photo', photo, { filename: 'photo.png', contentType: 'image/png' });
+  const res = await q;
   if (res.status !== 201) throw new Error(`add garment failed: ${res.status} ${JSON.stringify(res.body)}`);
-  return res.body as { id: string; fabricUrl: string };
+  return res.body as { id: string; fabricUrl: string; hasPhoto: boolean };
 }
 
 export async function makeShop(env: TestEnv, name = 'Meena Fashions') {
@@ -125,8 +137,8 @@ export async function makeShop(env: TestEnv, name = 'Meena Fashions') {
   return { owner, shop: shop.body as { id: string; qrToken: string; name: string } };
 }
 
-export async function addRackItem(env: TestEnv, auth: Record<string, string>, extra: Record<string, unknown> = {}) {
-  return addGarment(env, auth, { forShop: true, price: 899, rack: '12', sizes: ['S', 'M', 'L'], tags: ['wedding'], ...extra });
+export async function addRackItem(env: TestEnv, auth: Record<string, string>, extra: Record<string, unknown> = {}, photo?: Buffer) {
+  return addGarment(env, auth, { forShop: true, price: 899, rack: '12', sizes: ['S', 'M', 'L'], tags: ['wedding'], ...extra }, photo);
 }
 
 /** Reads an NDJSON agent response into events. */

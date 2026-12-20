@@ -7,6 +7,8 @@ export interface Deps {
   jwtSecret: string;
   consentVersion: string;
   model: ChatModel;
+  /** Try-on pictures allowed per day (all shoppers together). Default 240. */
+  tryOnDailyLimit?: number;
   /** Rate limits are on unless a test turns them off. */
   rateLimits: boolean;
 }
