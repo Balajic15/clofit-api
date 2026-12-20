@@ -52,16 +52,18 @@ function int(raw: string | undefined, fallback: number, name: string, min = 0): 
 /**
  * Which AI providers to use. Try-on: Photoroom when a key is set. Outside production a
  * PHOTOROOM_SANDBOX_KEY (free, watermarked) is used in place of the paid key, so local work costs
- * nothing; production refuses sandbox keys.
+ * nothing. Production refuses sandbox keys unless PHOTOROOM_ALLOW_SANDBOX=1 says so on purpose
+ * (every picture then carries Photoroom's watermark), e.g. while the paid plan isn't set up.
  */
 export function loadAiConfig(env: NodeJS.ProcessEnv): AiConfig {
   const production = env.NODE_ENV === 'production';
-  const photoroomApiKey = (!production && env.PHOTOROOM_SANDBOX_KEY) || env.PHOTOROOM_API_KEY || '';
+  const allowSandbox = !production || env.PHOTOROOM_ALLOW_SANDBOX === '1';
+  const photoroomApiKey = (allowSandbox && env.PHOTOROOM_SANDBOX_KEY) || env.PHOTOROOM_API_KEY || '';
   const dress = list(env.AI_DRESS_PROVIDERS, ['photoroom', 'fake'] as const, 'AI_DRESS_PROVIDERS') ?? (photoroomApiKey ? (['photoroom'] as const) : []);
   const model = list(env.AI_MODEL_PROVIDERS, ['fake'] as const, 'AI_MODEL_PROVIDERS') ?? [];
   if (dress.length > 1) throw new Error('AI_DRESS_PROVIDERS takes one provider');
   if (dress.includes('photoroom') && !photoroomApiKey) throw new Error('AI_DRESS_PROVIDERS lists photoroom but PHOTOROOM_API_KEY is empty');
-  if (production && photoroomApiKey.startsWith('sandbox_')) throw new Error('PHOTOROOM_API_KEY is a sandbox key: it watermarks every picture; use the live key in production');
+  if (!allowSandbox && photoroomApiKey.startsWith('sandbox_')) throw new Error('PHOTOROOM_API_KEY is a sandbox key: it watermarks every picture; use the live key in production');
   if (production && (dress.includes('fake') || model.includes('fake'))) throw new Error('The fake AI provider is for development only');
   const photoroomCostUsd = Number(env.PHOTOROOM_COST_USD ?? 0.1);
   if (!Number.isFinite(photoroomCostUsd) || photoroomCostUsd < 0) throw new Error('PHOTOROOM_COST_USD must be a number');

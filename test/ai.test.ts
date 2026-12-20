@@ -198,6 +198,9 @@ describe('AI configuration', () => {
     expect(loadAiConfig({ PHOTOROOM_API_KEY: 'sk_pr_live', PHOTOROOM_SANDBOX_KEY: 'sandbox_sk_pr_x' }).photoroomApiKey).toBe('sandbox_sk_pr_x');
     expect(loadAiConfig({ NODE_ENV: 'production', PHOTOROOM_API_KEY: 'sk_pr_live', PHOTOROOM_SANDBOX_KEY: 'sandbox_sk_pr_x' }).photoroomApiKey).toBe('sk_pr_live');
     expect(() => loadAiConfig({ NODE_ENV: 'production', PHOTOROOM_API_KEY: 'sandbox_sk_pr_x' })).toThrow(/sandbox/);
+    // Only on purpose: PHOTOROOM_ALLOW_SANDBOX=1 (watermarked pictures while the paid plan isn't set up).
+    expect(loadAiConfig({ NODE_ENV: 'production', PHOTOROOM_ALLOW_SANDBOX: '1', PHOTOROOM_SANDBOX_KEY: 'sandbox_sk_pr_x' })).toMatchObject({ dress: ['photoroom'], photoroomApiKey: 'sandbox_sk_pr_x' });
+    expect(() => loadAiConfig({ NODE_ENV: 'production', PHOTOROOM_ALLOW_SANDBOX: 'yes', PHOTOROOM_API_KEY: 'sandbox_sk_pr_x' })).toThrow(/sandbox/);
   });
   it('refuses unknown providers, missing keys, the fake provider in production, and bad numbers', () => {
     expect(() => loadAiConfig({ AI_DRESS_PROVIDERS: 'hf-demo' })).toThrow(/unknown providers/);

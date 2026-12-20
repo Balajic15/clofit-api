@@ -12,6 +12,8 @@ const config = loadConfig();
 const db = await connectDb(config.mongoUri, config.dbName);
 const ai = buildGateway(config.ai);
 const worker = new JobWorker(db, ai, { concurrency: config.ai.workerConcurrency });
+if (process.env.NODE_ENV === 'production' && process.env.PHOTOROOM_ALLOW_SANDBOX === '1' && process.env.PHOTOROOM_SANDBOX_KEY)
+  console.warn('ai: using the Photoroom SANDBOX key: every try-on picture is watermarked');
 if (process.env.NODE_ENV === 'production' && !ai.canDress) console.warn('ai: no try-on provider: set PHOTOROOM_API_KEY; try-on is switched off');
 console.log(`ai: dress via [${config.ai.dress.join(', ') || 'none'}], 3D via [${config.ai.model.join(', ') || 'none'}]`);
 
