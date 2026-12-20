@@ -13,6 +13,8 @@ import { ObjectId } from 'mongodb';
 import { GeminiModel } from './src/agent/gemini.js';
 import type { ChatModel, ModelTurn } from './src/agent/model.js';
 import { createApp } from './src/app.js';
+import { hfTryOn } from './src/tryon/hf.js';
+import { readFileSync } from 'node:fs';
 import { connectDb } from './src/db.js';
 import { storeFabric } from './src/garments/fabrics.js';
 import { COLOR_WORDS } from './src/shared/color.js';
@@ -117,12 +119,15 @@ await db.users.insertOne({ _id: new ObjectId(), email: 'me@example.com', passwor
 await db.shops.insertOne({ _id: shopId, ownerId, name: 'Meena Fashions', qrToken, createdAt: now });
 for (const [i, item] of RACK.entries()) {
   const fabricId = await storeFabric(db, ownerId, fabricPng(hex(item.spec.baseColor), item.dots ? hex(item.dots) : null), 'image/png');
+  // DEMO_GARMENT_PHOTO: a garment picture for the first item, so it can be tried on.
+  const photoId = i === 0 && process.env.DEMO_GARMENT_PHOTO ? await storeFabric(db, ownerId, readFileSync(process.env.DEMO_GARMENT_PHOTO), process.env.DEMO_GARMENT_PHOTO.endsWith('.webp') ? 'image/webp' : 'image/png', 'photo') : undefined;
   await db.garments.insertOne({
     _id: new ObjectId(),
     ownerId,
     shopId,
     spec: { ...item.spec, confidence: 1, unsure: [] },
     fabricId,
+    ...(photoId ? { photoId } : {}),
     name: item.name,
     tileCm: item.spec.surface === 'pattern' ? 8 : 0,
     price: item.price,
@@ -135,7 +140,7 @@ for (const [i, item] of RACK.entries()) {
 
 const port = Number(process.env.PORT ?? 3000);
 const app = createApp(
-  { db, jwtSecret: process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32 ? process.env.JWT_SECRET : 'demo-only-secret-'.repeat(3), consentVersion: CONSENT, model, rateLimits: false },
+  { db, jwtSecret: process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32 ? process.env.JWT_SECRET : 'demo-only-secret-'.repeat(3), consentVersion: CONSENT, model, rateLimits: false, ...(process.env.HF_TOKEN ? { hf: hfTryOn(process.env.HF_TOKEN) } : {}) },
   { webOrigins: (process.env.WEB_ORIGINS ?? 'http://localhost:4200').split(',') },
 );
 app.listen(port, () => {

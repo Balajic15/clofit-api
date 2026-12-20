@@ -9,7 +9,7 @@ import { canSeeGarment, readFile } from '../garments/fabrics.js';
 import { HttpError, notFound, parseBody } from '../http.js';
 import { PERSON_LIMITS, checkImage } from '../images.js';
 import { limiter } from '../limits.js';
-import type { GarmentSpec } from '../shared/garment-spec.js';
+import { garmentSpecSchema, type GarmentSpec } from '../shared/garment-spec.js';
 import { HfQuotaError } from './hf.js';
 
 export const VIEWS = ['front', 'front-left', 'left', 'back-left', 'back', 'back-right', 'right', 'front-right'] as const;
@@ -92,8 +92,8 @@ export function tryOnRouter(deps: Deps): Router {
 
   // ---- The 360° look through CloFit's Hugging Face account (only when the phone's own allowance is used up) ----
   const hfBudget = new DailyBudget(deps.hfDailyLimit ?? 60);
-  const hfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: PERSON_LIMITS.maxBytes, files: 1, fields: 3 } });
-  const hfFields = z.object({ garmentId: z.string().min(1).max(40), token: z.string().min(1).max(100).optional() });
+  const hfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: PERSON_LIMITS.maxBytes, files: 2, fields: 3 } });
+  const hfFields = z.object({ garmentId: z.string().min(1).max(40).optional(), token: z.string().min(1).max(100).optional() });
   const hfCall = async <T>(fn: () => Promise<T>): Promise<T> => {
     if (!deps.hf) throw new HttpError(503, 'tryon_off', 'Today’s free AI try-ons are used up. Please try again tomorrow.');
     if (!hfBudget.take()) throw new HttpError(503, 'tryon_busy', 'Today’s free AI try-ons are used up. Please try again tomorrow.');
@@ -113,20 +113,39 @@ export function tryOnRouter(deps: Deps): Router {
     res.send(out.data);
   };
 
-  // multipart "person" + garmentId + token: the photo dressed by FASHN. Nothing is stored.
-  r.post('/hf/dress', limiter(deps, { windowMs: 60 * 60 * 1000, limit: 6 }), optionalAuth(deps), hfUpload.single('person'), async (req, res) => {
-    const body = parseBody(hfFields, req.body ?? {});
-    const mime = await checkImage(req.file?.buffer, PERSON_LIMITS);
-    const id = parseId(body.garmentId);
-    const g = id ? await deps.db.garments.findOne({ _id: id }) : null;
-    if (!g?.photoId || !(await canSeeGarment(deps.db, g, { userId: req.user?.id, rackToken: body.token }))) throw notFound();
-    const garment = await readFile(deps.db, g.photoId);
+  // multipart "person" + either garmentId (+ token, the shop's code) or, for a logged-in user's own
+  // cloth, "garment" (its cut-out) + "spec" (JSON): the photo dressed by FASHN. Nothing is stored.
+  r.post('/hf/dress', limiter(deps, { windowMs: 60 * 60 * 1000, limit: 12 }), optionalAuth(deps), hfUpload.fields([{ name: 'person', maxCount: 1 }, { name: 'garment', maxCount: 1 }]), async (req, res) => {
+    const body = parseBody(hfFields.extend({ spec: z.string().max(2000).optional() }), req.body ?? {});
+    const files = (req.files ?? {}) as Record<string, Express.Multer.File[] | undefined>;
+    const person = files['person']?.[0];
+    const mime = await checkImage(person?.buffer, PERSON_LIMITS);
+    let garment: { mime: string; data: Buffer } | null;
+    let spec: GarmentSpec;
+    const own = files['garment']?.[0];
+    if (own) {
+      if (!req.user) throw new HttpError(401, 'unauthorized', 'Please log in');
+      garment = { mime: await checkImage(own.buffer, PERSON_LIMITS), data: own.buffer };
+      let raw: unknown;
+      try {
+        raw = JSON.parse(body.spec ?? '');
+      } catch {
+        throw new HttpError(400, 'bad_request', 'Field "spec" must be JSON');
+      }
+      spec = parseBody(garmentSpecSchema, raw);
+    } else {
+      const id = parseId(body.garmentId);
+      const g = id ? await deps.db.garments.findOne({ _id: id }) : null;
+      if (!g?.photoId || !(await canSeeGarment(deps.db, g, { userId: req.user?.id, rackToken: body.token }))) throw notFound();
+      garment = await readFile(deps.db, g.photoId);
+      spec = g.spec;
+    }
     if (!garment) throw notFound();
-    send(res, await hfCall(() => deps.hf!.dress({ mime, data: req.file!.buffer }, garment, g.spec)));
+    send(res, await hfCall(() => deps.hf!.dress({ mime, data: person!.buffer }, garment, spec)));
   });
 
   // multipart "cutout" (the dressed person on a clear background): a 3D model (GLB). Nothing is stored.
-  r.post('/hf/model', limiter(deps, { windowMs: 60 * 60 * 1000, limit: 6 }), hfUpload.single('cutout'), async (req, res) => {
+  r.post('/hf/model', limiter(deps, { windowMs: 60 * 60 * 1000, limit: 12 }), hfUpload.single('cutout'), async (req, res) => {
     const mime = await checkImage(req.file?.buffer, PERSON_LIMITS);
     send(res, await hfCall(() => deps.hf!.model({ mime, data: req.file!.buffer })));
   });

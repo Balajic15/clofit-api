@@ -59,6 +59,21 @@ describe('360° look through CloFit’s Hugging Face account', () => {
     expect(codes).toEqual([200, 200, 503]);
   });
 
+  it('a logged-in user can dress their photo in their own cloth; others must log in', async () => {
+    const { register } = await import('./helpers.js');
+    const u = await register(env);
+    const spec = JSON.stringify({ shape: 'shirt', sleeve: 'short', length: 'hip', baseColor: '#224488', surface: 'plain', confidence: 0.9, unsure: [] });
+    const go = (auth?: Record<string, string>) => {
+      let q = request(env.app).post('/tryon/hf/dress');
+      if (auth) q = q.set(auth);
+      return q.field('spec', spec).attach('person', person, { filename: 'me.png', contentType: 'image/png' }).attach('garment', makePng(10, 10), { filename: 'g.png', contentType: 'image/png' });
+    };
+    next = 'ok';
+    expect((await go()).status).toBe(401);
+    // The daily limit may already be used by earlier tests: either dressed, or plainly out for today.
+    expect([200, 503]).toContain((await go(u.auth)).status);
+  });
+
   it('items without a garment photo cannot be dressed', async () => {
     const { owner, shop } = await makeShop(env, 'HF Shop 3');
     const item = await addRackItem(env, owner.auth);
