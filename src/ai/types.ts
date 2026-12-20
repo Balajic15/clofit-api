@@ -33,7 +33,8 @@ export class ProviderError extends Error {
 export interface DressRequest {
   person: Img;
   garment: Img;
-  spec: GarmentSpec;
+  /** Missing for a user's own clothes when they didn't say what it is: the AI decides. */
+  spec?: GarmentSpec;
 }
 
 export interface TryOnProvider {

@@ -99,6 +99,11 @@ describe('try-on jobs', () => {
     const c = await start({ spec: JSON.stringify(SPEC) }, { garment: GARMENT, auth: me.auth });
     expect(c.status).toBe(202);
     expect((await waitFor(c.body.id, c.body.key)).body.status).toBe('done');
+    // Saying what the garment is, is optional for your own clothes; a broken description is refused.
+    const bare = await start({}, { garment: GARMENT, auth: me.auth });
+    expect(bare.status).toBe(202);
+    expect((await waitFor(bare.body.id, bare.body.key)).body.status).toBe('done');
+    expect((await start({ spec: '{oops' }, { garment: GARMENT, auth: me.auth })).status).toBe(400);
   });
 
   it('a repeated tap with the same Idempotency-Key returns the same job and uses the allowance once', async () => {

@@ -24,14 +24,16 @@ function ext(mime: string): string {
 }
 
 /** What to change, worded so that everything else stays as it is. */
-export function photoroomPrompt(spec: Pick<GarmentSpec, 'shape' | 'length'>): string {
-  const part = garmentCategory(spec);
+export function photoroomPrompt(spec?: Pick<GarmentSpec, 'shape' | 'length'>): string {
+  const part = spec ? garmentCategory(spec) : null;
   const what =
     part === 'bottoms'
       ? 'Change only the lower-body clothing to the garment shown; keep the upper-body clothing as it is.'
       : part === 'tops'
         ? 'Change only the upper-body clothing to the garment shown; keep the lower-body clothing as it is.'
-        : 'Change only the outfit to the garment shown.';
+        : part === 'one-pieces'
+          ? 'Change only the outfit to the garment shown.'
+          : 'Change only the clothing that the garment shown replaces; keep the rest of the outfit as it is.';
   return `Preserve the original person's face, identity, body shape, pose, background and framing. ${what} Keep the garment's colours, pattern and details exactly.`;
 }
 

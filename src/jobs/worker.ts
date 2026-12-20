@@ -187,7 +187,7 @@ export class JobWorker {
       if (g?.photoId) garment = await readFile(this.db, g.photoId);
       spec = g?.spec;
     }
-    if (!garment || !spec) throw Object.assign(new Error('The garment is gone'), { name: 'GarmentGone' });
+    if (!garment || (job.input.garmentId && !spec)) throw Object.assign(new Error('The garment is gone'), { name: 'GarmentGone' });
     return this.ai.dress({ person, garment, spec }, signal);
   }
 

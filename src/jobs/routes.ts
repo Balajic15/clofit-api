@@ -99,13 +99,17 @@ export function jobsRouter(deps: Deps): Router {
       if (own) {
         if (!req.user) throw new HttpError(401, 'unauthorized', 'Please log in');
         ownGarment = { mime: await checkImage(own.buffer, PERSON_LIMITS), data: own.buffer };
-        let raw: unknown;
-        try {
-          raw = JSON.parse(body.spec ?? '');
-        } catch {
-          throw new HttpError(400, 'bad_request', 'Field "spec" must be JSON');
+        // The garment's details are optional for your own clothes: without them the AI decides
+        // which part of the outfit the garment replaces.
+        if (body.spec !== undefined && body.spec !== '') {
+          let raw: unknown;
+          try {
+            raw = JSON.parse(body.spec);
+          } catch {
+            throw new HttpError(400, 'bad_request', 'Field "spec" must be JSON');
+          }
+          input.spec = parseBody(garmentSpecSchema, raw) as GarmentSpec;
         }
-        input.spec = parseBody(garmentSpecSchema, raw) as GarmentSpec;
       } else {
         const id = parseId(body.garmentId);
         const g = id ? await deps.db.garments.findOne({ _id: id }) : null;
