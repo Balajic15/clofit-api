@@ -34,7 +34,7 @@ export function photoroomPrompt(spec?: Pick<GarmentSpec, 'shape' | 'length'>): s
         : part === 'one-pieces'
           ? 'Change only the outfit to the garment shown.'
           : 'Change only the clothing that the garment shown replaces; keep the rest of the outfit as it is.';
-  return `Preserve the original person's face, identity, body shape, pose, background and framing. ${what} Keep the garment's colours, pattern and details exactly.`;
+  return `Preserve the original person's face, identity, body shape, pose, background and framing. Show the whole body from head to feet exactly as in the original photo: do not crop, zoom, re-pose or change the camera angle. ${what} Keep the garment's colours, pattern and details exactly.`;
 }
 
 /** Turns Photoroom's error answer into what CloFit does next. Its messages hold no image data. */

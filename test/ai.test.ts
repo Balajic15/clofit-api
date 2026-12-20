@@ -182,6 +182,7 @@ describe('Photoroom adapter (against Photoroom’s documented API, with a stand-
     expect(photoroomPrompt({ shape: 'shirt', length: 'hip' })).toMatch(/upper-body clothing to the garment.*keep the lower-body/);
     expect(photoroomPrompt({ shape: 'dress', length: 'knee' })).toMatch(/only the outfit/);
     expect(photoroomPrompt()).toMatch(/only the clothing that the garment shown replaces/);
+    expect(photoroomPrompt()).toMatch(/whole body from head to feet exactly as in the original photo: do not crop, zoom, re-pose/);
     expect(garmentCategory({ shape: 'kurta', length: 'knee' })).toBe('one-pieces');
     expect(garmentCategory({ shape: 'kurta', length: 'hip' })).toBe('tops');
   });
