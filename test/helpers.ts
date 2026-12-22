@@ -7,6 +7,9 @@ import { AiGateway } from '../src/ai/gateway.js';
 import type { ModelProvider, TryOnProvider } from '../src/ai/types.js';
 import { JobWorker, type WorkerOptions } from '../src/jobs/worker.js';
 import { connectDb, type Db } from '../src/db.js';
+import type { ThreeConfig } from '../src/config.js';
+import { memoryQueue } from '../src/three/queue.js';
+import type { WorkerClient } from '../src/three/worker-client.js';
 
 export const CONSENT = 'test-consent';
 
@@ -40,11 +43,43 @@ export interface TestEnv {
   app: ReturnType<typeof createApp>;
   ai?: AiGateway;
   worker?: JobWorker;
+  three?: ThreeTestRig;
   close(): Promise<void>;
 }
 
+export const THREE_CFG: ThreeConfig = {
+  redisUrl: 'redis://unused',
+  queuePrefix: 'test',
+  workerUrl: 'http://worker.test',
+  workerToken: 'w'.repeat(32),
+  publicApiUrl: 'http://api.test',
+  capUsd: 25,
+  usdPerSecond: 0.000222,
+};
+
+export interface ThreeTestRig {
+  cfg: ThreeConfig;
+  queue: ReturnType<typeof memoryQueue>;
+  worker: WorkerClient & { runs: { jobId: string; kind: string }[]; warms: number };
+}
+
+/** 3D wired to an in-memory queue and a worker that only records what it was asked. */
+export function threeRig(): ThreeTestRig {
+  const worker = {
+    runs: [] as { jobId: string; kind: string }[],
+    warms: 0,
+    async run(job: { jobId: string; kind: string }) {
+      worker.runs.push(job);
+    },
+    async warm() {
+      worker.warms++;
+    },
+  };
+  return { cfg: THREE_CFG, queue: memoryQueue(), worker };
+}
+
 export async function startEnv(
-  opts: { dress?: TryOnProvider[]; model?: ModelProvider[]; aiDailyLimit?: number; worker?: WorkerOptions | false } = {},
+  opts: { dress?: TryOnProvider[]; model?: ModelProvider[]; aiDailyLimit?: number; worker?: WorkerOptions | false; three?: boolean } = {},
 ): Promise<TestEnv> {
   const mongo = await MongoMemoryServer.create();
   const db = await connectDb(mongo.getUri(), 'test');
@@ -53,7 +88,8 @@ export async function startEnv(
   const ai = opts.dress || opts.model ? new AiGateway((opts.dress ?? []).map((provider) => ({ provider, settings })), (opts.model ?? []).map((provider) => ({ provider, settings }))) : undefined;
   const worker = ai && opts.worker !== false ? new JobWorker(db, ai, { pollMs: 50, sweepMs: 60_000, backoffMs: [20, 20], ...(opts.worker ?? {}) }) : undefined;
   worker?.start();
-  const app = createApp({ db, jwtSecret: 'x'.repeat(40), consentVersion: CONSENT, model, rateLimits: false, ai, worker, aiDailyLimit: opts.aiDailyLimit }, { log: false });
+  const three = opts.three ? threeRig() : undefined;
+  const app = createApp({ db, jwtSecret: 'x'.repeat(40), consentVersion: CONSENT, model, rateLimits: false, ai, worker, aiDailyLimit: opts.aiDailyLimit, three }, { log: false });
   return {
     mongo,
     db,
@@ -61,6 +97,7 @@ export async function startEnv(
     app,
     ai,
     worker,
+    three,
     async close() {
       await worker?.stop();
       await db.client.close();

@@ -37,6 +37,8 @@ export interface GarmentDoc {
   rack?: string;
   sizes?: string[];
   tags?: string[]; // occasions and words the agent can search, shop items only
+  /** The newest 3D model job made for this shop item. */
+  asset3dJobId?: ObjectId;
   createdAt: Date;
 }
 
