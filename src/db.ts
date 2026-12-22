@@ -1,5 +1,6 @@
 import { GridFSBucket, MongoClient, ObjectId, type Collection, type Db as MongoDb } from 'mongodb';
 import type { GarmentSpec } from './shared/garment-spec.js';
+import type { GpuUsageDoc, Job3dDoc } from './three/types.js';
 
 export type Role = 'user' | 'shop';
 export type OrderStatus = 'sent' | 'accepted' | 'declined' | 'collected' | 'cancelled';
@@ -141,6 +142,12 @@ export interface Db {
   aiUsage: Collection<AiUsageDoc>;
   /** Shopper photos and AI results while a job lasts. Never kept past the job. */
   tryonFiles: GridFSBucket;
+  /** 3D jobs: avatars, garment models, fits. */
+  jobs3d: Collection<Job3dDoc>;
+  /** Their input photos and GLB results. Avatars and fits go 2 hours after last use; garment models stay. */
+  assets3d: GridFSBucket;
+  /** GPU time per month, for the spending cap. */
+  gpuUsage: Collection<GpuUsageDoc>;
 }
 
 const THIRTY_DAYS = 30 * 24 * 60 * 60;
@@ -161,6 +168,9 @@ export async function connectDb(uri: string, dbName: string): Promise<Db> {
     tryonJobs: db.collection('tryon_jobs'),
     aiUsage: db.collection('ai_usage'),
     tryonFiles: new GridFSBucket(db, { bucketName: 'tryon_files' }),
+    jobs3d: db.collection('jobs3d'),
+    assets3d: new GridFSBucket(db, { bucketName: 'assets3d' }),
+    gpuUsage: db.collection('gpu_usage'),
   };
   await Promise.all([
     out.users.createIndex({ email: 1 }, { unique: true }),
@@ -183,6 +193,10 @@ export async function connectDb(uri: string, dbName: string): Promise<Db> {
     out.tryonJobs.createIndex({ parentId: 1 }, { unique: true, partialFilterExpression: { parentId: { $type: 'objectId' } } }),
     out.aiUsage.createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 }),
     db.collection('tryon_files.files').createIndex({ 'metadata.expireAt': 1 }),
+    out.jobs3d.createIndex({ cacheKey: 1 }, { unique: true }),
+    out.jobs3d.createIndex({ status: 1, expireAt: 1 }),
+    out.jobs3d.createIndex({ userId: 1, kind: 1, createdAt: -1 }),
+    db.collection('assets3d.files').createIndex({ 'metadata.jobId': 1 }),
   ]);
   return out;
 }

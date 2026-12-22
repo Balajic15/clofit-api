@@ -3,6 +3,9 @@ import type { ChatModel } from './agent/model.js';
 import type { AiGateway } from './ai/gateway.js';
 import type { JobWorker } from './jobs/worker.js';
 import type { Db, Role } from './db.js';
+import type { ThreeConfig } from './config.js';
+import type { Queue3d } from './three/queue.js';
+import type { WorkerClient } from './three/worker-client.js';
 
 export interface Deps {
   db: Db;
@@ -17,6 +20,8 @@ export interface Deps {
   aiDailyLimit?: number;
   /** Rate limits are on unless a test turns them off. */
   rateLimits: boolean;
+  /** 3D avatars and garment models. Absent: 3D is off and /v1/3d/status says so. */
+  three?: { cfg: ThreeConfig; queue: Queue3d; worker: WorkerClient };
 }
 
 export interface AuthUser {

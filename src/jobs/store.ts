@@ -3,6 +3,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { ObjectId } from 'mongodb';
 import type { Db, JobKind, TryOnJobDoc } from '../db.js';
+import type { Job3dKind } from '../three/types.js';
 
 /** Unfinished jobs and results are kept at most this long; the sweeper deletes them. */
 export const JOB_MAX_MS = 30 * 60_000;
@@ -34,7 +35,7 @@ export function day(now: Date): string {
 }
 
 /** Takes one from today's allowance for `kind`; false when it is used up. Shared by every server. */
-export async function reserve(db: Db, kind: JobKind, limit: number, now: Date): Promise<boolean> {
+export async function reserve(db: Db, kind: JobKind | Job3dKind, limit: number, now: Date): Promise<boolean> {
   if (limit <= 0) return false;
   const d = day(now);
   try {
@@ -51,7 +52,7 @@ export async function reserve(db: Db, kind: JobKind, limit: number, now: Date): 
   }
 }
 
-export async function giveBack(db: Db, kind: JobKind, budgetDay: string): Promise<void> {
+export async function giveBack(db: Db, kind: JobKind | Job3dKind, budgetDay: string): Promise<void> {
   await db.aiUsage.updateOne({ _id: `${budgetDay}:${kind}`, used: { $gt: 0 } }, { $inc: { used: -1 } });
 }
 

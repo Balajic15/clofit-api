@@ -16,6 +16,22 @@ export interface Config {
   ai: AiConfig;
   webOrigins: string[];
   consentVersion: string;
+  /** 3D avatars and garment models; null when Redis or the GPU worker is not set up. */
+  three: ThreeConfig | null;
+}
+
+export interface ThreeConfig {
+  redisUrl: string;
+  /** BullMQ key prefix: "clofit" in production, "clofit-dev" on a laptop sharing the same Redis. */
+  queuePrefix: string;
+  workerUrl: string;
+  /** Signs every request between the API and the worker (both ways). */
+  workerToken: string;
+  /** The API's own public address, which the worker calls back to. */
+  publicApiUrl: string;
+  /** New avatar jobs stop for the month above this GPU spend. */
+  capUsd: number;
+  usdPerSecond: number;
 }
 
 export type DressProviderName = 'photoroom' | 'fake';
@@ -96,5 +112,37 @@ export function loadConfig(): Config {
     ai: loadAiConfig(process.env),
     webOrigins,
     consentVersion: process.env.CONSENT_VERSION ?? '2026-12-19',
+    three: loadThreeConfig(process.env),
+  };
+}
+
+function money(raw: string | undefined, fallback: number, name: string): number {
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`${name} must be a number of at least 0`);
+  return n;
+}
+
+/**
+ * 3D is on only when both Redis (the job queue) and the GPU worker are set. Without them the rest of
+ * the API runs as before and /v1/3d/status says 3D is off.
+ */
+export function loadThreeConfig(env: NodeJS.ProcessEnv): ThreeConfig | null {
+  const redisUrl = env.REDIS_URL?.trim() ?? '';
+  const workerUrl = (env.WORKER_URL?.trim() ?? '').replace(/\/+$/, '');
+  if (!redisUrl || !workerUrl) return null;
+  const workerToken = env.WORKER_TOKEN ?? '';
+  if (workerToken.length < 32) throw new Error('WORKER_TOKEN must be at least 32 characters');
+  const publicApiUrl = (env.PUBLIC_API_URL?.trim() ?? '').replace(/\/+$/, '');
+  if (!publicApiUrl) throw new Error('PUBLIC_API_URL must be set when 3D is on (the worker calls back to it)');
+  if (env.NODE_ENV === 'production' && !workerUrl.startsWith('https://')) throw new Error('WORKER_URL must be an https address in production');
+  return {
+    redisUrl,
+    queuePrefix: env.QUEUE_PREFIX?.trim() || 'clofit',
+    workerUrl,
+    workerToken,
+    publicApiUrl,
+    capUsd: money(env.GPU_MONTHLY_USD_CAP, 25, 'GPU_MONTHLY_USD_CAP'),
+    usdPerSecond: money(env.GPU_USD_PER_SECOND, 0.000222, 'GPU_USD_PER_SECOND'),
   };
 }
