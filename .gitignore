@@ -5,3 +5,8 @@ dist/
 coverage/
 eval/photos/*
 !eval/photos/.gitkeep
+
+# Python worker
+worker3d/.venv/
+__pycache__/
+.pytest_cache/
