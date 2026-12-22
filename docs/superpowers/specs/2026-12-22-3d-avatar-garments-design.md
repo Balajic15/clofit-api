@@ -146,7 +146,7 @@ Browser (Angular) ──HTTPS──▶ Express API (Lightsail; Render backup)
     or on any GPU box with `docker run`.
   - The Express side only knows `WORKER_URL` and `WORKER_TOKEN`.
 - **The worker never sees the database.**
-  - It downloads inputs from short-lived signed API URLs.
+  - It downloads inputs from the API with HMAC-signed requests (the same token as its callbacks).
   - It uploads progress and results to `POST /v1/worker/jobs/:id/{progress,result,fail}`, signed with HMAC
     (`WORKER_TOKEN`).
 - **Dispatcher (`clofit-dispatch`, its own process and systemd service, separate from the API):**
