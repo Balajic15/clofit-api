@@ -14,7 +14,10 @@ import { GeminiModel } from './src/agent/gemini.js';
 import type { ChatModel, ModelTurn } from './src/agent/model.js';
 import { createApp } from './src/app.js';
 import { buildGateway } from './src/ai/setup.js';
-import { loadAiConfig } from './src/config.js';
+import { loadAiConfig, loadThreeConfig } from './src/config.js';
+import { Dispatcher, STALL_MS, startDispatch } from './src/three/dispatch.js';
+import { bullQueue } from './src/three/queue.js';
+import { httpWorker } from './src/three/worker-client.js';
 import { JobWorker } from './src/jobs/worker.js';
 import { readFileSync } from 'node:fs';
 import { connectDb } from './src/db.js';
@@ -138,9 +141,19 @@ for (const [i, item] of RACK.entries()) {
   });
 }
 
+// 3D: with REDIS_URLS and WORKER_URL set (e.g. the CPU stand-in worker on :8800), the demo also runs the
+// dispatcher in this process, because the in-memory database lives here. In production it is its own service.
+const threeCfg = loadThreeConfig(process.env);
+const three = threeCfg ? { cfg: threeCfg, queue: bullQueue(threeCfg), worker: httpWorker(threeCfg) } : undefined;
+if (threeCfg && three) {
+  const stallMs = Number(process.env.STALL_MS) > 0 ? Number(process.env.STALL_MS) : STALL_MS;
+  startDispatch(db, threeCfg, new Dispatcher(db, three.worker, threeCfg, { stallMs }), three.queue);
+  console.log(`3D on: worker ${threeCfg.workerUrl}, ${threeCfg.redisUrls.length} Redis database(s), prefix ${threeCfg.queuePrefix}`);
+}
+
 const port = Number(process.env.PORT ?? 3000);
 const app = createApp(
-  { db, jwtSecret: process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32 ? process.env.JWT_SECRET : 'demo-only-secret-'.repeat(3), consentVersion: CONSENT, model, ai, worker, rateLimits: false },
+  { db, jwtSecret: process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32 ? process.env.JWT_SECRET : 'demo-only-secret-'.repeat(3), consentVersion: CONSENT, model, ai, worker, rateLimits: false, three },
   { webOrigins: (process.env.WEB_ORIGINS ?? 'http://localhost:4200').split(',') },
 );
 app.listen(port, () => {
