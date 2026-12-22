@@ -19,7 +19,8 @@ SHARED = ["api.py", "runner.py", "sign.py", "space_entry.py", "pipelines"]
 
 def main(repo_id: str) -> None:
     api = HfApi(token=os.environ["HF_WRITE_TOKEN"])
-    api.create_repo(repo_id, repo_type="space", space_sdk="gradio", exist_ok=True)
+    # Free accounts may host Gradio Spaces only on ZeroGPU (free CPU Spaces need PRO).
+    api.create_repo(repo_id, repo_type="space", space_sdk="gradio", space_hardware="zero-a10g", exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         for name in ["app.py", "README.md", "requirements.txt"]:
