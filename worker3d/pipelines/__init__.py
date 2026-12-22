@@ -1,5 +1,5 @@
-"""The 3D pipelines, one per job kind. PIPELINE=stub (default) runs the CPU stand-in; the real GPU
-pipelines are added in later steps and chosen with PIPELINE=real."""
+"""The 3D pipelines, one per job kind. PIPELINE=stub (default) runs the CPU stand-in; PIPELINE=trellis1
+runs TRELLIS v1 on a GPU (no gated models)."""
 import os
 from dataclasses import dataclass, field
 from typing import Callable
@@ -27,11 +27,14 @@ class JobContext:
 
 
 def _load() -> dict[str, Callable[[JobContext], Result]]:
-    if os.environ.get("PIPELINE", "stub") == "stub":
-        from pipelines import stub
-
-        return {"avatar": stub.avatar, "garment3d": stub.garment3d, "fit": stub.fit}
-    raise RuntimeError("PIPELINE=real is not available yet")
+    name = os.environ.get("PIPELINE", "stub")
+    if name == "stub":
+        from pipelines import stub as p
+    elif name == "trellis1":
+        from pipelines import trellis1 as p
+    else:
+        raise RuntimeError(f"unknown PIPELINE={name!r} (use stub or trellis1)")
+    return {"avatar": p.avatar, "garment3d": p.garment3d, "fit": p.fit}
 
 
 PIPELINES = _load()

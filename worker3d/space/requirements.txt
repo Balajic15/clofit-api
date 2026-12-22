@@ -1,5 +1,19 @@
+# Worker
 httpx==0.27.2
 trimesh==4.12.2
-numpy>=2,<3
-pillow>=11
-torch
+numpy>=1.26,<2.3
+pillow>=10.4,<12
+scipy==1.14.1
+fast_simplification==0.2.0
+# TRELLIS v1 (PIPELINE=trellis1); the same pins as the working trellis-community/TRELLIS ZeroGPU Space.
+# Not installed on purpose: nvdiffrast, diff-gaussian-rasterization (non-commercial), kaolin, open3d.
+torch==2.8.0
+torchvision==0.23.0
+xformers==0.0.32.post2
+spconv-cu120==2.3.6
+easydict==1.13
+plyfile==1.1.5
+tqdm==4.67.1
+rembg==2.0.60
+onnxruntime==1.20.1
+utils3d @ git+https://github.com/EasternJournalist/utils3d.git@9a4eb15e4021b67b12c460c7057d642626897ec8

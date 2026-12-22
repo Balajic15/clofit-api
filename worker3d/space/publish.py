@@ -2,7 +2,8 @@
 
     python space/publish.py <owner>/<space-name>
 
-The Space gets: space/app.py, space/README.md, space/requirements.txt and the worker's shared modules.
+The Space gets: space/app.py, space/README.md, space/requirements.txt, the worker's shared modules and
+a pinned, patched copy of Microsoft's TRELLIS v1 code (space/vendor.py).
 """
 import os
 import shutil
@@ -11,6 +12,8 @@ import tempfile
 from pathlib import Path
 
 from huggingface_hub import HfApi
+
+from vendor import vendor_trellis
 
 HERE = Path(__file__).parent
 WORKER = HERE.parent
@@ -22,7 +25,9 @@ def main(repo_id: str) -> None:
     # Free accounts may host Gradio Spaces only on ZeroGPU (free CPU Spaces need PRO).
     api.create_repo(repo_id, repo_type="space", space_sdk="gradio", space_hardware="zero-a10g", exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp)
+        out = Path(tmp) / "space"
+        out.mkdir()
+        vendor_trellis(out, Path(tmp) / "work")
         for name in ["app.py", "README.md", "requirements.txt"]:
             shutil.copy(HERE / name, out / name)
         for name in SHARED:

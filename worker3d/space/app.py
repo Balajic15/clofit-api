@@ -5,8 +5,8 @@ The CloFit API's dispatcher calls the "run" API with a signed job; this app chec
 inputs from the API, runs the pipeline and posts progress and the result back. Only GPU stages are
 wrapped in @spaces.GPU, so waiting on the network never uses the daily allowance.
 
-Space secrets (set in the Space's settings): WORKER_TOKEN, CLOFIT_API_URL, HF_TOKEN (gated models),
-PIPELINE ("stub" until the real models are in).
+Space secrets (set in the Space's settings): WORKER_TOKEN, CLOFIT_API_URL. Variable PIPELINE: "stub"
+(simple shapes) or "trellis1" (TRELLIS v1, whose weights are loaded here at start-up, outside GPU time).
 """
 import logging
 import os
@@ -19,6 +19,11 @@ from runner import run_job
 from space_entry import CallRefused, handle_call
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+if os.environ.get("PIPELINE") == "trellis1":
+    from pipelines import trellis1
+
+    trellis1.warm_up()
 
 
 @spaces.GPU(duration=10)

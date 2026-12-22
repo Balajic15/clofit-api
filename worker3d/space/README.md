@@ -5,7 +5,7 @@ colorFrom: indigo
 colorTo: pink
 sdk: gradio
 sdk_version: 6.1.0
-python_version: 3.12
+python_version: "3.10"
 app_file: app.py
 pinned: false
 license: mit
