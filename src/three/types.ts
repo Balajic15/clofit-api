@@ -44,13 +44,15 @@ export interface Job3dDoc {
   lastProgressAt: Date;
   /** Set while a dispatcher holds the job (see store.dispatched). */
   dispatchUntil?: Date;
+  /** A garment model waiting for tomorrow's free GPU allowance is queued again after this. */
+  notBefore?: Date;
   finishedAt?: Date;
   /** Avatars and fits only: deleted with their files 2 hours after last use. */
   expireAt?: Date;
 }
 
 export interface GpuUsageDoc {
-  _id: string; // "YYYY-MM"
+  _id: string; // "YYYY-MM" (month) or "YYYY-MM-DD" (day)
   seconds: number;
   usd: number;
 }

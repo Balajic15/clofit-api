@@ -23,11 +23,11 @@ def sign_request(token: str, method: str, path: str, body: bytes, ts: int | None
     return f"CloFit-HMAC ts={ts},sig={_signature(token, method, path, body, ts)}"
 
 
-def verify_request(token: str, method: str, path: str, body: bytes, header: str | None, now: float | None = None) -> bool:
+def verify_request(token: str, method: str, path: str, body: bytes, header: str | None, now: float | None = None, window_s: int = WINDOW_S) -> bool:
     m = _HEADER.match(header or "")
     if not m:
         return False
     ts = int(m.group(1))
-    if abs((time.time() if now is None else now) - ts) > WINDOW_S:
+    if abs((time.time() if now is None else now) - ts) > window_s:
         return False
     return hmac.compare_digest(_signature(token, method, path, body, ts), m.group(2))

@@ -4,12 +4,12 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import { ObjectId } from 'mongodb';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { connectDb, type Db } from '../src/db.js';
-import { addGpu } from '../src/three/budget.js';
+import { addGpu, overDaily } from '../src/three/budget.js';
 import { Dispatcher, housekeeping, reap, requeue } from '../src/three/dispatch.js';
 import { memoryQueue } from '../src/three/queue.js';
 import { verifyRequest } from '../src/three/sign.js';
 import { AVATAR_KEEP_MS, avatarKey, cancel, createOrReuse, dispatched, finish, garmentKey, progress } from '../src/three/store.js';
-import { httpWorker, type WorkerClient } from '../src/three/worker-client.js';
+import { hfSpaceWorker, httpWorker, type WorkerClient } from '../src/three/worker-client.js';
 
 const CFG = { capUsd: 25, usdPerSecond: 0.000222 };
 const GLB = Buffer.concat([Buffer.from('glTF'), Buffer.alloc(20)]);
@@ -145,6 +145,44 @@ describe('requeue', () => {
   });
 });
 
+describe('daily GPU allowance (free ZeroGPU host)', () => {
+  const DAILY = { ...CFG, dailyGpuSeconds: 270 };
+
+  it('counts GPU seconds per UTC day', async () => {
+    const now = new Date('2026-12-22T10:00:00Z');
+    await addGpu(db, 200, 0, now);
+    expect(await overDaily(db, 270, now)).toBe(false);
+    await addGpu(db, 80, 0, now);
+    expect(await overDaily(db, 270, now)).toBe(true);
+    expect(await overDaily(db, 270, new Date('2026-12-23T00:00:01Z'))).toBe(false);
+    expect(await overDaily(db, 0, now)).toBe(false); // 0 = no daily allowance
+  });
+
+  it('tells the shopper 3D is full today instead of starting an avatar', async () => {
+    await addGpu(db, 300, 0, new Date());
+    const id = await newAvatar();
+    const w = fakeWorker();
+    await new Dispatcher(db, w, DAILY, opts).handle(id.toHexString(), 1, 3);
+    expect(w.runs).toEqual([]);
+    expect((await db.jobs3d.findOne({ _id: id }))?.error?.code).toBe('daily_limit');
+  });
+
+  it('keeps a garment model waiting until tomorrow, then queues it again', async () => {
+    await addGpu(db, 300, 0, new Date());
+    const { job } = await createOrReuse(db, { kind: 'garment3d', cacheKey: garmentKey(new ObjectId(), 'y'), params: {}, budgetDay: '2026-12-22' }, [], new Date(Date.now() - 5 * 60_000));
+    const w = fakeWorker();
+    await new Dispatcher(db, w, DAILY, opts).handle(job._id.toHexString(), 1, 3);
+    const waiting = await db.jobs3d.findOne({ _id: job._id });
+    expect(w.runs).toEqual([]);
+    expect(waiting?.status).toBe('queued');
+    expect(waiting?.attempts).toBe(0);
+    expect(waiting?.notBefore?.getTime()).toBeGreaterThan(Date.now());
+    const q = memoryQueue();
+    expect(await requeue(db, q, new Date())).toBe(0);
+    expect(await requeue(db, q, new Date(waiting!.notBefore!.getTime() + 1000))).toBe(1);
+  });
+});
+
 describe('reap', () => {
   it('fails jobs left running with no word from the worker for a long time', async () => {
     const { job: g } = await createOrReuse(db, { kind: 'garment3d', cacheKey: garmentKey(new ObjectId(), 'x'), params: {}, budgetDay: '2026-12-22' }, [], new Date());
@@ -163,6 +201,50 @@ describe('housekeeping', () => {
     const later = new Date(Date.now() + AVATAR_KEEP_MS + 60_000);
     await housekeeping(db, null, CFG, later);
     expect(await db.jobs3d.findOne({ _id: id })).toBeNull();
+  });
+});
+
+describe('hfSpaceWorker', () => {
+  let server: Server;
+  let seen: { method: string; path: string; auth?: string; body: string }[] = [];
+  let status = 200;
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        seen.push({ method: req.method!, path: req.url!, auth: req.headers.authorization, body: Buffer.concat(chunks).toString() });
+        res.statusCode = status;
+        if (req.method === 'POST') return void res.end(JSON.stringify({ event_id: 'e1' }));
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.end('event: complete\ndata: ["accepted"]\n\n');
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  });
+  afterAll(() => new Promise<void>((r) => server.close(() => r())));
+  beforeEach(() => {
+    seen = [];
+    status = 200;
+  });
+  const cfg = () => ({ workerUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, workerToken: 't'.repeat(32), hfToken: 'hf_test' });
+
+  it('queues the job on the Space with a signed payload, using our Hugging Face token', async () => {
+    await hfSpaceWorker(cfg()).run({ jobId: 'abc', kind: 'garment3d' });
+    await new Promise((r) => setTimeout(r, 50)); // the result stream is read in the background
+    const post = seen.find((s) => s.method === 'POST')!;
+    expect(post.path).toBe('/gradio_api/call/run');
+    expect(post.auth).toBe('Bearer hf_test');
+    const [payload, signature] = JSON.parse(post.body).data as [string, string];
+    expect(JSON.parse(payload)).toEqual({ jobId: 'abc', kind: 'garment3d' });
+    expect(verifyRequest('t'.repeat(32), 'POST', '/run', Buffer.from(payload), signature)).toBe(true);
+    expect(seen.some((s) => s.method === 'GET' && s.path === '/gradio_api/call/run/e1')).toBe(true);
+  });
+
+  it('throws when the Space refuses, and warm never throws', async () => {
+    status = 503;
+    await expect(hfSpaceWorker(cfg()).run({ jobId: 'abc', kind: 'avatar' })).rejects.toThrow(/503/);
+    await hfSpaceWorker({ ...cfg(), workerUrl: 'http://127.0.0.1:1' }).warm();
   });
 });
 

@@ -24,7 +24,7 @@ import { HttpError, notFound, parseBody, safeError } from '../http.js';
 import { CUTOUT_LIMITS, PERSON_LIMITS, checkImage } from '../images.js';
 import { day, giveBack, reserve } from '../jobs/store.js';
 import { limiter } from '../limits.js';
-import { overBudget } from './budget.js';
+import { overBudget, overDaily } from './budget.js';
 import { avatarKey, cancel, createOrReuse, fitKey, garmentKey, jobKey3d, keyMatches3d, readAsset, touch, view, type FileIn } from './store.js';
 import type { FileRef, Job3dDoc, Job3dKind } from './types.js';
 
@@ -36,6 +36,7 @@ const fitBody = z.object({
   garmentId: z.string().length(24),
   size: z.string().min(1).max(10),
 });
+const FULL_TODAY = 'Today’s free 3D allowance is used up. Please try again tomorrow, or try it on as a picture.';
 const OFF = 'Seeing it in 3D isn’t available right now. You can still try it on as a picture.';
 const BUSY = 'Today’s 3D try-ons are used up. Please try again tomorrow.';
 
@@ -59,6 +60,13 @@ export function threeRouter(deps: Deps): Router {
     if (!deps.three) throw new HttpError(503, 'three_d_unavailable', OFF);
     if (gpu && (await overBudget(deps.db, deps.three.cfg.capUsd, now()))) throw new HttpError(503, 'three_d_unavailable', OFF);
     return deps.three;
+  }
+
+  /** A new avatar also needs some of today's free GPU allowance left (garment models wait for tomorrow instead). */
+  async function todayLeft() {
+    const t = await three(true);
+    if (await overDaily(deps.db, t.cfg.dailyGpuSeconds, now())) throw new HttpError(503, 'three_d_unavailable', FULL_TODAY);
+    return t;
   }
 
   async function ownJob(req: Request): Promise<Job3dDoc> {
@@ -87,6 +95,7 @@ export function threeRouter(deps: Deps): Router {
   r.get('/status', async (_req, res) => {
     if (!deps.three) return void res.json({ available: false, reason: 'off' });
     if (await overBudget(deps.db, deps.three.cfg.capUsd, now())) return void res.json({ available: false, reason: 'budget' });
+    if (await overDaily(deps.db, deps.three.cfg.dailyGpuSeconds, now())) return void res.json({ available: false, reason: 'daily_limit' });
     res.json({ available: true });
   });
 
@@ -97,7 +106,7 @@ export function threeRouter(deps: Deps): Router {
   });
 
   r.post('/avatars', requireAuth(deps), limiter(deps, { windowMs: 3_600_000, limit: 10 }), upload.single('photo'), async (req, res) => {
-    await three(true);
+    await todayLeft();
     const { heightCm } = parseBody(avatarFields, req.body ?? {});
     const photo = req.file?.buffer;
     const mime = await checkImage(photo, PERSON_LIMITS);

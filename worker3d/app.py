@@ -36,7 +36,7 @@ _runner: Callable[[str, str], None] = _thread_runner
 
 
 def set_runner(fn: Callable[[str, str], None]) -> None:
-    """Modal swaps the thread for a GPU function call (see modal_app.py)."""
+    """Lets a host run jobs its own way instead of in a thread (tests use it)."""
     global _runner
     _runner = fn
 

@@ -10,7 +10,7 @@ import { Worker } from 'bullmq';
 import type { ThreeConfig } from '../config.js';
 import type { Db } from '../db.js';
 import { safeError } from '../http.js';
-import { overBudget } from './budget.js';
+import { nextDay, overBudget, overDaily } from './budget.js';
 import { ATTEMPTS, backoff, redisConnection, redisFor, type Queue3d, type QueuedJob } from './queue.js';
 import { dispatched, fail, holdDispatch, sweep } from './store.js';
 import { CONCURRENCY, QUEUES, type Job3dStatus } from './types.js';
@@ -30,7 +30,7 @@ export class Dispatcher {
   constructor(
     private readonly db: Db,
     private readonly worker: WorkerClient,
-    private readonly cfg: Pick<ThreeConfig, 'capUsd' | 'usdPerSecond'>,
+    private readonly cfg: Pick<ThreeConfig, 'capUsd' | 'usdPerSecond'> & Partial<Pick<ThreeConfig, 'dailyGpuSeconds'>>,
     opts: { pollMs?: number; stallMs?: number; now?: () => Date } = {},
   ) {
     this.pollMs = opts.pollMs ?? 2_000;
@@ -46,6 +46,15 @@ export class Dispatcher {
     if (!job || ENDED.includes(job.status)) return;
     if (job.kind !== 'fit' && (await overBudget(this.db, this.cfg.capUsd, this.now()))) {
       await fail(this.db, id, { code: 'budget', message: 'This month’s 3D allowance is used up. You can still try it on as a picture.' }, 0, this.now(), this.cfg);
+      return;
+    }
+    if (job.kind !== 'fit' && (await overDaily(this.db, this.cfg.dailyGpuSeconds ?? 0, this.now()))) {
+      if (job.kind === 'avatar') {
+        await fail(this.db, id, { code: 'daily_limit', message: 'Today’s free 3D allowance is used up. Please try again tomorrow, or try it on as a picture.' }, 0, this.now(), this.cfg);
+      } else {
+        // A shop's garment model isn't urgent: it waits for tomorrow's allowance (requeue picks it up).
+        await this.db.jobs3d.updateOne({ _id: id, status: 'queued' }, { $set: { notBefore: nextDay(this.now()), stage: 'Waiting for tomorrow', updatedAt: this.now() } });
+      }
       return;
     }
     const leaseMs = this.stallMs + 2 * this.pollMs;
@@ -76,10 +85,21 @@ export class Dispatcher {
   }
 }
 
-/** Queued jobs that never reached Redis (both their Redis and the standby were down): add them again. */
+/**
+ * Queued jobs that never reached Redis (both their Redis and the standby were down), or garment models
+ * that waited for a new day's GPU allowance: add them again.
+ */
 export async function requeue(db: Db, queue: Queue3d, now: Date, olderThanMs = 2 * 60_000): Promise<number> {
   const stuck = await db.jobs3d
-    .find({ status: 'queued', attempts: 0, createdAt: { $lt: new Date(now.getTime() - olderThanMs) } }, { projection: { _id: 1, kind: 1 } })
+    .find(
+      {
+        status: 'queued',
+        attempts: 0,
+        createdAt: { $lt: new Date(now.getTime() - olderThanMs) },
+        $or: [{ notBefore: { $exists: false } }, { notBefore: { $lte: now } }],
+      },
+      { projection: { _id: 1, kind: 1 } },
+    )
     .limit(50)
     .toArray();
   for (const j of stuck) await queue.add(j.kind, j._id.toHexString());

@@ -21,3 +21,16 @@ CLOFIT_API_URL=http://localhost:3000 WORKER_TOKEN=... .venv/Scripts/python -m uv
 ```
 
 Then set `WORKER_URL=http://localhost:8800` for the API and the dispatcher.
+
+## On the free Hugging Face ZeroGPU Space (production)
+
+`space/` holds the Space's app (`app.py`, Gradio): the API's dispatcher calls its `run` API with a signed
+job (see `space_entry.py`), and the job then runs exactly as above. Only GPU stages use `@spaces.GPU`,
+so the free daily allowance (about 5 GPU minutes) is spent on the GPU, not on network waits.
+
+```bash
+HF_WRITE_TOKEN=... python space/publish.py <owner>/clofit-worker3d   # uploads app + shared modules
+```
+
+The Space's secrets (Space settings): `WORKER_TOKEN`, `CLOFIT_API_URL`, `HF_TOKEN`, `PIPELINE`.
+Then set the API's `WORKER_URL=https://<owner>-clofit-worker3d.hf.space` and `HF_TOKEN`.

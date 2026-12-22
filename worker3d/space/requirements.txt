@@ -1,0 +1,5 @@
+httpx==0.27.2
+trimesh==4.12.2
+numpy>=2,<3
+pillow>=11
+torch

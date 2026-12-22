@@ -17,7 +17,7 @@ import { buildGateway } from './src/ai/setup.js';
 import { loadAiConfig, loadThreeConfig } from './src/config.js';
 import { Dispatcher, STALL_MS, startDispatch } from './src/three/dispatch.js';
 import { bullQueue } from './src/three/queue.js';
-import { httpWorker } from './src/three/worker-client.js';
+import { workerFor } from './src/three/worker-client.js';
 import { JobWorker } from './src/jobs/worker.js';
 import { readFileSync } from 'node:fs';
 import { connectDb } from './src/db.js';
@@ -144,7 +144,7 @@ for (const [i, item] of RACK.entries()) {
 // 3D: with REDIS_URLS and WORKER_URL set (e.g. the CPU stand-in worker on :8800), the demo also runs the
 // dispatcher in this process, because the in-memory database lives here. In production it is its own service.
 const threeCfg = loadThreeConfig(process.env);
-const three = threeCfg ? { cfg: threeCfg, queue: bullQueue(threeCfg), worker: httpWorker(threeCfg) } : undefined;
+const three = threeCfg ? { cfg: threeCfg, queue: bullQueue(threeCfg), worker: workerFor(threeCfg) } : undefined;
 if (threeCfg && three) {
   const stallMs = Number(process.env.STALL_MS) > 0 ? Number(process.env.STALL_MS) : STALL_MS;
   startDispatch(db, threeCfg, new Dispatcher(db, three.worker, threeCfg, { stallMs }), three.queue);

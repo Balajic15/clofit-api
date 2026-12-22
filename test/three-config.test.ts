@@ -24,7 +24,17 @@ describe('loadThreeConfig', () => {
       publicApiUrl: 'https://api.example',
       capUsd: 25,
       usdPerSecond: 0.000222,
+      workerKind: 'http',
+      hfToken: '',
+      dailyGpuSeconds: 0,
     });
+  });
+
+  it('knows a Hugging Face ZeroGPU Space: free, with a daily GPU allowance', () => {
+    const space = { ...BASE, WORKER_URL: 'https://someone-clofit-worker3d.hf.space', HF_TOKEN: 'hf_' + 'x'.repeat(30) };
+    expect(loadThreeConfig(space)).toMatchObject({ workerKind: 'hf-space', hfToken: space.HF_TOKEN, dailyGpuSeconds: 270, usdPerSecond: 0 });
+    expect(loadThreeConfig({ ...space, GPU_DAILY_SECONDS: '120' })?.dailyGpuSeconds).toBe(120);
+    expect(() => loadThreeConfig({ ...space, HF_TOKEN: '' })).toThrow(/HF_TOKEN/);
   });
 
   it('takes up to four Redis databases, split by job type', () => {

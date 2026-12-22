@@ -2,6 +2,13 @@
 
 Date: 2026-12-22. Status: draft for approval.
 
+> **Amendment (2026-12-22): GPU host.** The owner wants no card on file, so the GPU host is a **free Hugging Face ZeroGPU Space** owned by the owner's Hugging Face account, not Modal. Modal is removed from the code and docs. What changes:
+> - The worker runs as a Gradio app in the Space (`worker3d/space/`). The dispatcher queues each job on the Space's API (`hfSpaceWorker`), signed as before, with the owner's HF token so GPU time counts against that account.
+> - Free accounts get about 5 GPU minutes a day. A daily counter (`GPU_DAILY_SECONDS`, default 270) stops new avatars when it's used up ("try again tomorrow"), and garment models wait for the next day. Fits use no GPU and are not limited.
+> - The Space is public: its code is visible, its secrets are not, and every job is signed. It sleeps when idle, so the first job after a quiet spell starts slower.
+> - Compiled GPU parts (CuMesh, FlexGEMM, o-voxel) are built by us for the Space's Python and CUDA versions; no third-party binaries and no nvdiffrast.
+> - The monthly money budget stays in the code for paid hosts later; for a Space the price per second is 0.
+
 ## Intent
 
 A shopper uploads one whole-body photo. A 3D version of that person is built in the background. They can then
@@ -28,7 +35,7 @@ picture into a model, and that is the thing being replaced. The 2D Photoroom try
   - Every heavy step is a background job, with an id, progress, retries, a timeout, recovery and caching.
   - The browser follows jobs by polling. SSE is optional later.
 - **Separate heavy work.** AI work runs outside the Express API, in a GPU worker. One setting chooses where it
-  runs: Modal now; any other GPU host later.
+  runs: a free Hugging Face ZeroGPU Space now; any other GPU host later.
 - **Free and licence-safe.**
   - Free, commercially usable software only.
   - No paid per-generation API as a required dependency.
@@ -54,7 +61,7 @@ picture into a model, and that is the thing being replaced. The 2D Photoroom try
 - A slow, blocking screen, or the Express API slowing down because of AI work.
 - The live site down or broken when the GPU worker is cold, down or out of budget. In that case the shopper
   gets the 2D try-on.
-- A surprise bill. A hard monthly budget switches 3D off before it runs past Modal's free credits.
+- A surprise bill. A hard monthly budget switches 3D off before it runs past the host's free allowance (a daily GPU-seconds limit on the free Space).
 - A shopper's avatar or photo kept longer than the visit, or used for anything else.
 - Shipping any model, checkpoint or library whose licence forbids commercial use.
 
@@ -63,7 +70,7 @@ picture into a model, and that is the thing being replaced. The 2D Photoroom try
 - **Dev laptop:** i5-1335U, 7.7 GB RAM, Intel Iris Xe, no CUDA. It cannot run the GPU models at all.
 - **AWS Lightsail main API:** 2 vCPU, 1.9 GB RAM (about 1.2 GB free), no GPU. Only the API and the job
   dispatcher (a separate small Node process) run there; no model runs on this box.
-- **GPU host:** Modal Starter plan, which includes $30 of free credit a month.
+- **GPU host:** a free Hugging Face ZeroGPU Space (about 5 GPU minutes a day, no card). See the amendment above.
   - L4 24 GB costs about $0.000206–0.000222 a second (about $0.75–0.80 an hour), roughly 37–40 GPU-hours a month.
   - Bills by the second and scales to zero.
   - Cold start is about 30–90 s, to be measured.
@@ -107,7 +114,7 @@ Rejected for licence reasons:
 
 ## Approaches considered
 
-- **A. GPU only during jobs, on Modal's free credits (chosen by the user).**
+- **A. GPU only during jobs, on a free host's allowance (chosen by the user; Modal first, then a free Hugging Face ZeroGPU Space, see the amendment).**
   - Pay per second, nothing when idle.
   - The cold-start wait is hidden by warming the worker when the try-on page opens.
 - **B. Always-on GPU server** (AWS g6.xlarge or RunPod). No cold start, but about $290–580 a month. Rejected on
@@ -116,7 +123,7 @@ Rejected for licence reasons:
   chose the detailed GPU version instead.
 
 **Queue: BullMQ on Redis** (the user asked for BullMQ or Celery and will supply the Redis URL; BullMQ is my
-pick between the two). Celery needs long-running Python consumers. On Modal those would keep GPU containers
+pick between the two). Celery needs long-running Python consumers. On a serverless GPU host those would keep GPU containers
 alive, and so billing, or would have to sit on the 1.9 GB server. A BullMQ `Worker` is a small Node process
 that only dispatches to the GPU worker and waits, so the GPU still scales to zero. BullMQ gives job ids,
 progress, attempts with exponential backoff, stalled-job recovery, concurrency limits and rate limiting.
@@ -134,7 +141,7 @@ Browser (Angular) ──HTTPS──▶ Express API (Lightsail; Render backup)
                        clofit-dispatch (separate Node process, BullMQ Worker; systemd service)
                                │  POST to the GPU worker, waits for its callbacks, updates progress
                                ▼
-                       GPU worker (container; Modal now, any GPU host later)
+                       GPU worker (Hugging Face Space now, any GPU host later)
                          POST /run   {jobId, kind, inputs: signed URLs, callback URL}
                          GET  /healthz, POST /warm
                          ─▶ pulls inputs from the API, runs the pipeline, posts progress + results back
@@ -142,7 +149,7 @@ Browser (Angular) ──HTTPS──▶ Express API (Lightsail; Render backup)
 
 - **Worker container:**
   - Lives in `api/worker3d/`: Python 3.11, a Dockerfile and a FastAPI app.
-  - The same image runs on Modal through a thin `modal_app.py` wrapper (`modal.Image.from_dockerfile`, `gpu="L4"`)
+  - The worker runs in the Hugging Face Space through `worker3d/space/app.py` (Gradio, `@spaces.GPU` on GPU stages),
     or on any GPU box with `docker run`.
   - The Express side only knows `WORKER_URL` and `WORKER_TOKEN`.
 - **The worker never sees the database.**
@@ -216,7 +223,7 @@ Browser (Angular) ──HTTPS──▶ Express API (Lightsail; Render backup)
 
 ### Fit (`fit`)
 
-Runs on a CPU-only Modal function, which is cheap; no GPU is needed.
+Runs on the Space's CPU, outside `@spaces.GPU`, so it uses none of the daily GPU allowance.
 
 - Pose and shape the garment's skin weights to this shopper's MHR body.
 - Scale it by the chosen size against the body's measurements.
@@ -247,7 +254,7 @@ viewing.
 - **Entry points:** the rail, `/own`, and shop items get "See it in 3D" next to the 2D result.
 - **Start:** the photo check passes, the avatar job starts, and the worker gets a warm-up call as soon as the
   try-on page opens.
-- **Consent:** the existing inline box gains one line: photos go to CloFit's GPU provider (Modal, USA) to build
+- **Consent:** the existing inline box gains one line: photos go to CloFit's GPU provider (Hugging Face) to build
   the 3D model, and are deleted after the visit. The privacy policy is updated to match.
 - **Deletion:** "Remove my photo and finish" deletes the photo, avatar and fits. Otherwise they are deleted
   2 hours after last use, by a TTL index.
@@ -265,7 +272,7 @@ viewing.
 
 ## Delivery order (each step usable, tested and committed)
 
-0. **Spike (throwaway, on Modal):**
+0. **Spike (throwaway, on the Hugging Face Space):**
    - Run SAM 3D Body + TRELLIS.2 on the test photos (`hf-person0.png`, `standing-full.png`) and
      `kurta-product.webp`.
    - Measure cold start, time per stage, peak VRAM and RAM, and cost per job.
@@ -289,7 +296,7 @@ viewing.
    - failure drills;
    - final licence table;
    - infrastructure notes;
-   - deploy (the API to AWS as usual; the worker to Modal).
+   - deploy (the API to AWS as usual; the worker to the Hugging Face Space).
 
 ## Left to the builder
 
@@ -305,6 +312,6 @@ viewing.
 - **Identity:** the face is only as good as TRELLIS.2 at full-body scale, where a face is small in the photo.
   The fallback is projecting the photo's face onto the front of the head.
 - **Cold starts and heavy models (about 10+ GB of weights)** may make the first job of the day slow. Fixes: a
-  Modal volume to cache the weights, and warm-up on page open.
+  the Space's disk cache for the weights, and warm-up on page open.
 - **The $30 of credit may cover fewer jobs than estimated.** The spike measures the real cost per job before
   anything ships.

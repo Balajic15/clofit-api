@@ -6,7 +6,7 @@ import { connectDb } from './db.js';
 import { safeError } from './http.js';
 import { JobWorker } from './jobs/worker.js';
 import { bullQueue } from './three/queue.js';
-import { httpWorker } from './three/worker-client.js';
+import { workerFor } from './three/worker-client.js';
 
 process.on('unhandledRejection', (e) => console.error(`unhandled rejection: ${safeError(e)}`));
 
@@ -19,7 +19,7 @@ if (process.env.NODE_ENV === 'production' && process.env.PHOTOROOM_ALLOW_SANDBOX
 if (process.env.NODE_ENV === 'production' && !ai.canDress) console.warn('ai: no try-on provider: set PHOTOROOM_API_KEY; try-on is switched off');
 console.log(`ai: dress via [${config.ai.dress.join(', ') || 'none'}], 3D via [${config.ai.model.join(', ') || 'none'}]`);
 // 3D avatars and garment models: this process only stores and queues jobs; clofit-dispatch runs them.
-const three = config.three ? { cfg: config.three, queue: bullQueue(config.three), worker: httpWorker(config.three) } : undefined;
+const three = config.three ? { cfg: config.three, queue: bullQueue(config.three), worker: workerFor(config.three) } : undefined;
 console.log(`3d: ${three ? `on, ${config.three!.redisUrls.length} Redis database(s)` : 'off (REDIS_URLS/WORKER_URL not set)'}`);
 
 const app = createApp(

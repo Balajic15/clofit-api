@@ -33,6 +33,12 @@ export interface ThreeConfig {
   /** New avatar jobs stop for the month above this GPU spend. */
   capUsd: number;
   usdPerSecond: number;
+  /** 'hf-space': a Hugging Face ZeroGPU Space (free, daily allowance); 'http': any host running worker3d/app.py. */
+  workerKind: 'http' | 'hf-space';
+  /** Hugging Face token the Space's GPU time is counted against (hf-space only). */
+  hfToken: string;
+  /** GPU seconds a day; new avatars stop and garment models wait until tomorrow above it. 0 = no daily limit. */
+  dailyGpuSeconds: number;
 }
 
 export type DressProviderName = 'photoroom' | 'fake';
@@ -144,6 +150,10 @@ export function loadThreeConfig(env: NodeJS.ProcessEnv): ThreeConfig | null {
   const production = env.NODE_ENV === 'production';
   const queuePrefix = env.QUEUE_PREFIX?.trim() || (production ? 'clofit' : 'clofit-dev');
   if (!production && queuePrefix === 'clofit') throw new Error('QUEUE_PREFIX "clofit" is for production only: use e.g. clofit-dev');
+  const workerKind = env.WORKER_KIND === 'http' || env.WORKER_KIND === 'hf-space' ? env.WORKER_KIND : new URL(workerUrl).hostname.endsWith('.hf.space') ? 'hf-space' : 'http';
+  const hfToken = env.HF_TOKEN?.trim() ?? '';
+  if (workerKind === 'hf-space' && !hfToken) throw new Error('HF_TOKEN must be set when the worker is a Hugging Face Space');
+  const space = workerKind === 'hf-space';
   return {
     redisUrls,
     queuePrefix,
@@ -151,6 +161,9 @@ export function loadThreeConfig(env: NodeJS.ProcessEnv): ThreeConfig | null {
     workerToken,
     publicApiUrl,
     capUsd: money(env.GPU_MONTHLY_USD_CAP, 25, 'GPU_MONTHLY_USD_CAP'),
-    usdPerSecond: money(env.GPU_USD_PER_SECOND, 0.000222, 'GPU_USD_PER_SECOND'),
+    usdPerSecond: money(env.GPU_USD_PER_SECOND, space ? 0 : 0.000222, 'GPU_USD_PER_SECOND'),
+    workerKind,
+    hfToken: space ? hfToken : '',
+    dailyGpuSeconds: money(env.GPU_DAILY_SECONDS, space ? 270 : 0, 'GPU_DAILY_SECONDS'),
   };
 }

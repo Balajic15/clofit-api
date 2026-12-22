@@ -55,6 +55,9 @@ export const THREE_CFG: ThreeConfig = {
   publicApiUrl: 'http://api.test',
   capUsd: 25,
   usdPerSecond: 0.000222,
+  workerKind: 'http',
+  hfToken: '',
+  dailyGpuSeconds: 0,
 };
 
 export interface ThreeTestRig {

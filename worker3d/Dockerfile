@@ -1,4 +1,4 @@
-# The 3D worker: the same image runs on Modal (modal_app.py) or on any GPU host with docker run.
+# The 3D worker for any GPU host with docker run (the free Hugging Face Space uses space/ instead).
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app
 WORKDIR /app

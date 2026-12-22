@@ -85,6 +85,18 @@ describe('avatars', () => {
     expect((await request(env.app).get('/v1/3d/status')).body).toEqual({ available: false, reason: 'budget' });
   });
 
+  it('stops new avatars once today’s free GPU allowance is used, but still takes garment models', async () => {
+    env = await startEnv({ three: true });
+    env.three!.cfg.dailyGpuSeconds = 270;
+    const me = await register(env);
+    await addGpu(env.db, 300, 0, new Date());
+    expect((await postAvatar(me.auth)).status).toBe(503);
+    expect((await request(env.app).get('/v1/3d/status')).body).toEqual({ available: false, reason: 'daily_limit' });
+    const { owner } = await makeShop(env);
+    const item = await addRackItem(env, owner.auth, {}, makePng(200, 300, [0, 0, 200]));
+    expect((await request(env.app).post(`/v1/3d/garments/${item.id}`).set(owner.auth)).status).toBe(202);
+  });
+
   it('hides a job from anyone without its key', async () => {
     env = await startEnv({ three: true });
     const me = await register(env);

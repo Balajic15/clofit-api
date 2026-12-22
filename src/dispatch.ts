@@ -12,7 +12,7 @@ import { connectDb } from './db.js';
 import { safeError } from './http.js';
 import { Dispatcher, housekeeping, STALL_MS, startDispatch } from './three/dispatch.js';
 import { bullQueue } from './three/queue.js';
-import { httpWorker } from './three/worker-client.js';
+import { workerFor } from './three/worker-client.js';
 
 process.on('unhandledRejection', (e) => console.error(`unhandled rejection: ${safeError(e)}`));
 
@@ -33,7 +33,7 @@ if (!three) {
   const db = await connectDb(uri, process.env.MONGODB_DB ?? 'clofit');
   const stallMs = Number(process.env.STALL_MS) > 0 ? Number(process.env.STALL_MS) : STALL_MS;
   const queue = bullQueue(three);
-  const running = startDispatch(db, three, new Dispatcher(db, httpWorker(three), three, { stallMs }), queue);
+  const running = startDispatch(db, three, new Dispatcher(db, workerFor(three), three, { stallMs }), queue);
   console.log(`dispatch: running on ${three.redisUrls.length} Redis database(s), prefix ${three.queuePrefix}`);
 
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
