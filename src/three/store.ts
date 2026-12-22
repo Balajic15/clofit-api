@@ -88,11 +88,7 @@ export async function createOrReuse(db: Db, job: NewJob3d, inputs: FileIn[], now
   const found = await reuse();
   if (found) return { job: found, reused: true };
 
-  const stale = await db.jobs3d.findOne({ cacheKey: job.cacheKey });
-  if (stale) {
-    await dropAllFiles(db, stale._id);
-    await db.jobs3d.deleteOne({ _id: stale._id, status: { $in: ['failed', 'cancelled'] } });
-  }
+  await clearStale(db, job.cacheKey);
 
   const _id = new ObjectId();
   const refs: FileRef[] = [];
@@ -125,9 +121,28 @@ export async function createOrReuse(db: Db, job: NewJob3d, inputs: FileIn[], now
   }
 }
 
-/** The dispatcher is handing the job to the worker: one more attempt, and the stall clock restarts. */
-export async function dispatched(db: Db, id: ObjectId, now: Date): Promise<void> {
-  await db.jobs3d.updateOne({ _id: id, status: { $in: LIVE } }, { $inc: { attempts: 1 }, $set: { lastProgressAt: now, updatedAt: now } });
+/** Removes a failed or cancelled job with this key, and its files. A live job (another request's) is never touched. */
+export async function clearStale(db: Db, cacheKey: string): Promise<void> {
+  const stale = await db.jobs3d.findOneAndDelete({ cacheKey, status: { $in: ['failed', 'cancelled'] } });
+  if (stale) await dropAllFiles(db, stale._id);
+}
+
+/**
+ * The dispatcher is handing the job to the worker: one more attempt, the stall clock restarts, and this
+ * dispatcher holds the job for leaseMs. False when another dispatcher holds it (the same job queued twice,
+ * e.g. in its own queue and the standby), so the GPU runs it once.
+ */
+export async function dispatched(db: Db, id: ObjectId, now: Date, leaseMs = 5 * 60_000): Promise<boolean> {
+  const r = await db.jobs3d.updateOne(
+    { _id: id, status: { $in: LIVE }, $or: [{ dispatchUntil: { $exists: false } }, { dispatchUntil: { $lt: now } }] },
+    { $inc: { attempts: 1 }, $set: { lastProgressAt: now, updatedAt: now, dispatchUntil: new Date(now.getTime() + leaseMs) } },
+  );
+  return r.modifiedCount === 1;
+}
+
+/** Keeps this dispatcher's hold on the job while it waits, or (leaseMs 0) lets it go for a retry. */
+export async function holdDispatch(db: Db, id: ObjectId, now: Date, leaseMs: number): Promise<void> {
+  await db.jobs3d.updateOne({ _id: id }, leaseMs > 0 ? { $set: { dispatchUntil: new Date(now.getTime() + leaseMs) } } : { $unset: { dispatchUntil: '' } });
 }
 
 function timingFields(timings: Record<string, number> | undefined): Record<string, number> {

@@ -140,9 +140,13 @@ export function loadThreeConfig(env: NodeJS.ProcessEnv): ThreeConfig | null {
   const publicApiUrl = (env.PUBLIC_API_URL?.trim() ?? '').replace(/\/+$/, '');
   if (!publicApiUrl) throw new Error('PUBLIC_API_URL must be set when 3D is on (the worker calls back to it)');
   if (env.NODE_ENV === 'production' && !workerUrl.startsWith('https://')) throw new Error('WORKER_URL must be an https address in production');
+  // Laptops share the production Redis: only production may use the production queues.
+  const production = env.NODE_ENV === 'production';
+  const queuePrefix = env.QUEUE_PREFIX?.trim() || (production ? 'clofit' : 'clofit-dev');
+  if (!production && queuePrefix === 'clofit') throw new Error('QUEUE_PREFIX "clofit" is for production only: use e.g. clofit-dev');
   return {
     redisUrls,
-    queuePrefix: env.QUEUE_PREFIX?.trim() || 'clofit',
+    queuePrefix,
     workerUrl,
     workerToken,
     publicApiUrl,

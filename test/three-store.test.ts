@@ -7,6 +7,7 @@ import {
   AVATAR_KEEP_MS,
   avatarKey,
   cancel,
+  clearStale,
   createOrReuse,
   dispatched,
   fail,
@@ -97,6 +98,16 @@ describe('createOrReuse', () => {
     expect(a.job._id.equals(b.job._id)).toBe(true);
     expect(await db.jobs3d.countDocuments()).toBe(1);
     expect(await db.db.collection('assets3d.files').countDocuments()).toBe(1);
+  });
+
+  it('never clears a live job when two requests race (only failed or cancelled ones)', async () => {
+    const live = await createOrReuse(db, avatarJob(), [PHOTO], T0);
+    await clearStale(db, avatarJob().cacheKey);
+    expect(await db.jobs3d.findOne({ _id: live.job._id })).not.toBeNull();
+    expect(await filesOf(live.job._id)).toBe(1);
+    await cancel(db, live.job._id);
+    await clearStale(db, avatarJob().cacheKey);
+    expect(await db.jobs3d.findOne({ _id: live.job._id })).toBeNull();
   });
 
   it('keeps garment models with no expiry', async () => {

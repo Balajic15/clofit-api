@@ -49,6 +49,16 @@ describe('worker callbacks', () => {
     expect((await request(env.app).get(path).set('Authorization', signRequest(TOKEN, 'GET', '/v1/worker/jobs/x', Buffer.alloc(0)))).status).toBe(401);
   });
 
+  it('refuse big bodies on small callbacks, and unsigned uploads before reading them', async () => {
+    env = await startEnv({ three: true });
+    const a = await avatar();
+    const big = { stage: 'x', progress: 1, timings: Object.fromEntries(Array.from({ length: 6000 }, (_, i) => [`t${i}`, i])) };
+    expect((await signedPost(`/v1/worker/jobs/${a.id}/progress`, big)).status).toBe(413);
+    const junk = Buffer.alloc(2 * 1024 * 1024, 65);
+    const res = await request(env.app).post(`/v1/worker/jobs/${a.id}/result`).set('Content-Type', 'application/json').send(junk.toString());
+    expect(res.status).toBe(401);
+  });
+
   it('describe the job and hand over its photo', async () => {
     env = await startEnv({ three: true });
     const a = await avatar();

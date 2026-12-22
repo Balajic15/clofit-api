@@ -5,10 +5,10 @@ import { ObjectId } from 'mongodb';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { connectDb, type Db } from '../src/db.js';
 import { addGpu } from '../src/three/budget.js';
-import { Dispatcher, requeue } from '../src/three/dispatch.js';
+import { Dispatcher, housekeeping, reap, requeue } from '../src/three/dispatch.js';
 import { memoryQueue } from '../src/three/queue.js';
 import { verifyRequest } from '../src/three/sign.js';
-import { avatarKey, cancel, createOrReuse, finish, progress } from '../src/three/store.js';
+import { AVATAR_KEEP_MS, avatarKey, cancel, createOrReuse, dispatched, finish, garmentKey, progress } from '../src/three/store.js';
 import { httpWorker, type WorkerClient } from '../src/three/worker-client.js';
 
 const CFG = { capUsd: 25, usdPerSecond: 0.000222 };
@@ -116,6 +116,17 @@ describe('Dispatcher.handle', () => {
     expect(await statusOf(id)).toBe('cancelled');
   });
 
+  it('runs a job on the GPU once even when it was queued twice', async () => {
+    const id = await newAvatar();
+    const w = fakeWorker((jobId) => {
+      setTimeout(() => void finish(db, new ObjectId(jobId), [{ name: 'full', data: GLB, mime: 'model/gltf-binary' }], {}, 1, new Date(), CFG), 100);
+    });
+    const d = new Dispatcher(db, w, CFG, opts);
+    await Promise.all([d.handle(id.toHexString(), 1, 3), d.handle(id.toHexString(), 1, 3)]);
+    expect(w.runs).toEqual([id.toHexString()]);
+    expect(await statusOf(id)).toBe('done');
+  });
+
   it('skips a job that is already done or gone', async () => {
     const w = fakeWorker();
     await new Dispatcher(db, w, CFG, opts).handle(new ObjectId().toHexString(), 1, 3);
@@ -131,6 +142,27 @@ describe('requeue', () => {
     const q = memoryQueue();
     expect(await requeue(db, q, new Date())).toBe(1);
     expect(q.added).toEqual([{ kind: 'avatar', jobId: id.toHexString() }]);
+  });
+});
+
+describe('reap', () => {
+  it('fails jobs left running with no word from the worker for a long time', async () => {
+    const { job: g } = await createOrReuse(db, { kind: 'garment3d', cacheKey: garmentKey(new ObjectId(), 'x'), params: {}, budgetDay: '2026-12-22' }, [], new Date());
+    await dispatched(db, g._id, new Date(Date.now() - 20 * 60_000));
+    const fresh = await newAvatar();
+    await dispatched(db, fresh, new Date());
+    expect(await reap(db, CFG, new Date(), 10 * 60_000)).toBe(1);
+    expect((await db.jobs3d.findOne({ _id: g._id }))?.error?.code).toBe('worker_unavailable');
+    expect(await statusOf(fresh)).toBe('queued');
+  });
+});
+
+describe('housekeeping', () => {
+  it('deletes expired photos and avatars even with 3D switched off', async () => {
+    const id = await newAvatar();
+    const later = new Date(Date.now() + AVATAR_KEEP_MS + 60_000);
+    await housekeeping(db, null, CFG, later);
+    expect(await db.jobs3d.findOne({ _id: id })).toBeNull();
   });
 });
 

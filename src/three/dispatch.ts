@@ -12,11 +12,13 @@ import type { Db } from '../db.js';
 import { safeError } from '../http.js';
 import { overBudget } from './budget.js';
 import { ATTEMPTS, backoff, redisConnection, redisFor, type Queue3d, type QueuedJob } from './queue.js';
-import { dispatched, fail, sweep } from './store.js';
+import { dispatched, fail, holdDispatch, sweep } from './store.js';
 import { CONCURRENCY, QUEUES, type Job3dStatus } from './types.js';
 import type { WorkerClient } from './worker-client.js';
 
 export const STALL_MS = 180_000;
+/** A job that has been dispatched but heard nothing for this long has lost its dispatcher (restarts, crashes). */
+export const REAP_MS = 20 * 60_000;
 const ENDED: Job3dStatus[] = ['done', 'failed', 'cancelled'];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -46,7 +48,8 @@ export class Dispatcher {
       await fail(this.db, id, { code: 'budget', message: 'This month’s 3D allowance is used up. You can still try it on as a picture.' }, 0, this.now(), this.cfg);
       return;
     }
-    await dispatched(this.db, id, this.now());
+    const leaseMs = this.stallMs + 2 * this.pollMs;
+    if (!(await dispatched(this.db, id, this.now(), leaseMs))) return; // another copy of this job is running it
     try {
       await this.worker.run({ jobId, kind: job.kind });
     } catch (e) {
@@ -56,6 +59,7 @@ export class Dispatcher {
       await sleep(this.pollMs);
       const now = await this.db.jobs3d.findOne({ _id: id }, { projection: { status: 1, lastProgressAt: 1 } });
       if (!now || ENDED.includes(now.status)) return;
+      await holdDispatch(this.db, id, this.now(), leaseMs);
       if (this.now().getTime() - now.lastProgressAt.getTime() > this.stallMs) {
         return this.retryOrGiveUp(id, attempt, maxAttempts, new Error('stalled: no progress from the worker'));
       }
@@ -63,7 +67,10 @@ export class Dispatcher {
   }
 
   private async retryOrGiveUp(id: ObjectId, attempt: number, maxAttempts: number, e: unknown): Promise<void> {
-    if (attempt < maxAttempts) throw e instanceof Error ? e : new Error(String(e));
+    if (attempt < maxAttempts) {
+      await holdDispatch(this.db, id, this.now(), 0);
+      throw e instanceof Error ? e : new Error(String(e));
+    }
     console.warn(`dispatch: job ${id.toHexString()} gave up after ${attempt} attempts: ${safeError(e)}`);
     await fail(this.db, id, { code: 'worker_unavailable', message: 'The 3D service did not answer. Please try again later.' }, 0, this.now(), this.cfg);
   }
@@ -79,7 +86,40 @@ export async function requeue(db: Db, queue: Queue3d, now: Date, olderThanMs = 2
   return stuck.length;
 }
 
-/** Runs the BullMQ workers (one per queue) plus the 10-minute sweep and requeue. */
+/** Fails dispatched jobs no dispatcher holds any more that have heard nothing for olderThanMs. */
+export async function reap(db: Db, cfg: Pick<ThreeConfig, 'capUsd' | 'usdPerSecond'>, now: Date, olderThanMs = REAP_MS): Promise<number> {
+  const lost = await db.jobs3d
+    .find(
+      {
+        status: { $in: ['queued', 'running'] },
+        attempts: { $gt: 0 },
+        lastProgressAt: { $lt: new Date(now.getTime() - olderThanMs) },
+        $or: [{ dispatchUntil: { $exists: false } }, { dispatchUntil: { $lt: now } }],
+      },
+      { projection: { _id: 1 } },
+    )
+    .limit(100)
+    .toArray();
+  for (const j of lost) await fail(db, j._id, { code: 'worker_unavailable', message: 'The 3D service did not answer. Please try again later.' }, 0, now, cfg);
+  return lost.length;
+}
+
+/**
+ * Every 10 minutes: delete expired avatars and fits (also with 3D switched off: photos must not outlive
+ * their time), fail jobs that lost their dispatcher, and, with 3D on, queue again jobs that never reached Redis.
+ */
+export async function housekeeping(db: Db, queue: Queue3d | null, cfg: Pick<ThreeConfig, 'capUsd' | 'usdPerSecond'>, now: Date): Promise<void> {
+  try {
+    const swept = await sweep(db, now);
+    const reaped = await reap(db, cfg, now);
+    const again = queue ? await requeue(db, queue, now) : 0;
+    if (swept || reaped || again) console.log(`dispatch: swept ${swept} expired, failed ${reaped} lost, requeued ${again}`);
+  } catch (e) {
+    console.error(`dispatch: housekeeping: ${safeError(e)}`);
+  }
+}
+
+/** Runs the BullMQ workers (one per queue) plus the 10-minute housekeeping. */
 export function startDispatch(db: Db, cfg: ThreeConfig, d: Dispatcher, queue: Queue3d): { close(): Promise<void> } {
   const connections = new Map<string, ReturnType<typeof redisConnection>>();
   const conn = (url: string) => connections.get(url) ?? connections.set(url, redisConnection(url)).get(url)!;
@@ -97,15 +137,7 @@ export function startDispatch(db: Db, cfg: ThreeConfig, d: Dispatcher, queue: Qu
   );
   for (const w of workers) w.on('error', (e) => console.error(`dispatch: queue ${w.name}: ${safeError(e)}`));
 
-  const tick = async () => {
-    try {
-      const swept = await sweep(db, new Date());
-      const again = await requeue(db, queue, new Date());
-      if (swept || again) console.log(`dispatch: swept ${swept} expired, requeued ${again}`);
-    } catch (e) {
-      console.error(`dispatch: housekeeping: ${safeError(e)}`);
-    }
-  };
+  const tick = () => housekeeping(db, queue, cfg, new Date());
   void tick();
   const timer = setInterval(() => void tick(), 10 * 60_000);
   return {

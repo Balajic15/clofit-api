@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { parseId } from '../db.js';
 import type { Deps } from '../deps.js';
 import { HttpError, notFound } from '../http.js';
-import { verifyRequest } from './sign.js';
+import { freshHeader, verifyRequest } from './sign.js';
 import { fail, finish, progress, readAsset, type FileIn } from './store.js';
 import type { FileRef, Job3dDoc } from './types.js';
 
@@ -65,7 +65,16 @@ function decodeFiles(files: z.infer<typeof resultBody>['files']): FileIn[] {
 export function workerRouter(deps: Deps): Router {
   const r = Router();
   const now = () => new Date();
-  r.use(express.raw({ type: () => true, limit: '45mb' }));
+  // Before reading any body: 3D must be on and the request must carry a fresh signature header, so
+  // strangers can't make the API buffer large bodies. Only results may be large.
+  r.use((req: Request, _res: Response, next: NextFunction) => {
+    if (!deps.three) return next(notFound());
+    if (!freshHeader(req.get('Authorization'))) return next(new HttpError(401, 'unauthorized', 'Not signed'));
+    next();
+  });
+  const big = express.raw({ type: () => true, limit: '45mb' });
+  const small = express.raw({ type: () => true, limit: '64kb' });
+  r.use((req: Request, res: Response, next: NextFunction) => (req.method === 'POST' && /\/result$/.test(req.path) ? big : small)(req, res, next));
 
   // Only the worker, and only with a fresh signature over this exact request.
   r.use((req: Request, _res: Response, next: NextFunction) => {

@@ -18,7 +18,7 @@ describe('loadThreeConfig', () => {
   it('uses the defaults from the design', () => {
     expect(loadThreeConfig(BASE)).toEqual({
       redisUrls: [BASE.REDIS_URL],
-      queuePrefix: 'clofit',
+      queuePrefix: 'clofit-dev',
       workerUrl: 'https://w.example',
       workerToken: 'k'.repeat(32),
       publicApiUrl: 'https://api.example',
@@ -37,6 +37,11 @@ describe('loadThreeConfig', () => {
   it('needs TLS to Redis in production', () => {
     expect(() => loadThreeConfig({ ...BASE, NODE_ENV: 'production' })).toThrow(/rediss/);
     expect(loadThreeConfig({ ...BASE, NODE_ENV: 'production', REDIS_URL: 'rediss://x:1' })?.redisUrls).toEqual(['rediss://x:1']);
+  });
+
+  it('keeps laptops off the production queues', () => {
+    expect(() => loadThreeConfig({ ...BASE, QUEUE_PREFIX: 'clofit' })).toThrow(/QUEUE_PREFIX/);
+    expect(loadThreeConfig({ ...BASE, NODE_ENV: 'production', REDIS_URL: 'rediss://x:1' })?.queuePrefix).toBe('clofit');
   });
 
   it('refuses a short worker token', () => {

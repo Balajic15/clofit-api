@@ -42,6 +42,8 @@ export interface Job3dDoc {
   createdAt: Date;
   updatedAt: Date;
   lastProgressAt: Date;
+  /** Set while a dispatcher holds the job (see store.dispatched). */
+  dispatchUntil?: Date;
   finishedAt?: Date;
   /** Avatars and fits only: deleted with their files 2 hours after last use. */
   expireAt?: Date;

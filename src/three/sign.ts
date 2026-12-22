@@ -20,6 +20,12 @@ export function signRequest(token: string, method: string, path: string, body: B
   return `CloFit-HMAC ts=${ts},sig=${signature(token, method, path, body, ts)}`;
 }
 
+/** The header is well formed and its time is inside the window: checked before the body is read. */
+export function freshHeader(header: string | undefined, now = Date.now()): boolean {
+  const m = /^CloFit-HMAC ts=(\d{1,12}),sig=[0-9a-f]{64}$/.exec(header ?? '');
+  return !!m && Math.abs(now / 1000 - Number(m[1])) <= WINDOW_S;
+}
+
 export function verifyRequest(token: string, method: string, path: string, body: Buffer, header: string | undefined, now = Date.now()): boolean {
   const m = /^CloFit-HMAC ts=(\d{1,12}),sig=([0-9a-f]{64})$/.exec(header ?? '');
   if (!m) return false;
