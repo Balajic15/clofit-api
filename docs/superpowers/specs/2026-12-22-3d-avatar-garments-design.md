@@ -62,7 +62,7 @@ picture into a model, and that is the thing being replaced. The 2D Photoroom try
 
 - **Dev laptop:** i5-1335U, 7.7 GB RAM, Intel Iris Xe, no CUDA. It cannot run the GPU models at all.
 - **AWS Lightsail main API:** 2 vCPU, 1.9 GB RAM (about 1.2 GB free), no GPU. Only the API and the job
-  dispatcher run there; no model runs on this box.
+  dispatcher (a separate small Node process) run there; no model runs on this box.
 - **GPU host:** Modal Starter plan, which includes $30 of free credit a month.
   - L4 24 GB costs about $0.000206–0.000222 a second (about $0.75–0.80 an hour), roughly 37–40 GPU-hours a month.
   - Bills by the second and scales to zero.
@@ -70,7 +70,11 @@ picture into a model, and that is the thing being replaced. The 2D Photoroom try
   - The user creates the account and puts the token in `.env`. I never handle it.
 - **TRELLIS.2** officially needs 24 GB of GPU memory. Anything smaller rules it out, so the target card is L4
   24 GB (A10 is a fallback).
-- **MongoDB Atlas** holds the job queue and the files.
+- **Redis** (URL supplied by the user, stored only as `REDIS_URL` in `.env` and `/etc/clofit/api.env`) holds the
+  BullMQ queue. It must use `maxmemory-policy noeviction`. If it's a free hosted tier with a command limit
+  (Upstash, for example), BullMQ's polling counts against it: set `drainDelay` and `stalledInterval` to keep
+  idle traffic low, and measure it.
+- **MongoDB Atlas** holds the asset records, the job records the browser reads, and the files.
   - The cluster tier is unknown. If it is the free M0 (512 MB), it fits only around 100 garment models.
   - The plan checks the tier first. If space is short, assets go to object storage (S3 or R2) behind the same
     asset URL.
@@ -111,10 +115,12 @@ Rejected for licence reasons:
 - **C. CPU only** (a parametric body plus a projected photo). Free, but it gives a mannequin-like look. The user
   chose the detailed GPU version instead.
 
-**Queue:** MongoDB jobs, extending today's lease-based job system. BullMQ and Celery were named in the request,
-but both need Redis, which runs nowhere today and would sit on a 1.9 GB server. Mongo already gives job ids,
-leases, retries, recovery and the daily allowance. This is my call. Redis can be added later behind the same
-dispatcher if volume ever needs it.
+**Queue: BullMQ on Redis** (the user asked for BullMQ or Celery and will supply the Redis URL; BullMQ is my
+pick between the two). Celery needs long-running Python consumers. On Modal those would keep GPU containers
+alive, and so billing, or would have to sit on the 1.9 GB server. A BullMQ `Worker` is a small Node process
+that only dispatches to the GPU worker and waits, so the GPU still scales to zero. BullMQ gives job ids,
+progress, attempts with exponential backoff, stalled-job recovery, concurrency limits and rate limiting.
+Today's 2D Photoroom jobs stay on their existing Mongo queue: they work, so they are left alone.
 
 ## Design
 
@@ -122,8 +128,11 @@ dispatcher if volume ever needs it.
 
 ```
 Browser (Angular) ──HTTPS──▶ Express API (Lightsail; Render backup)
-                               │  Mongo: jobs3d, avatars, garmentAssets, fits, files (GridFS)
-                               │  Dispatcher: claims queued 3D jobs (lease) → POST to worker
+                               │  Mongo: jobs3d (browser view), avatars, garmentAssets, fits, files
+                               │  adds jobs ──▶ Redis (BullMQ queues: garment3d, avatar, fit)
+                               ▼
+                       clofit-dispatch (separate Node process, BullMQ Worker; systemd service)
+                               │  POST to the GPU worker, waits for its callbacks, updates progress
                                ▼
                        GPU worker (container; Modal now, any GPU host later)
                          POST /run   {jobId, kind, inputs: signed URLs, callback URL}
@@ -140,12 +149,18 @@ Browser (Angular) ──HTTPS──▶ Express API (Lightsail; Render backup)
   - It downloads inputs from short-lived signed API URLs.
   - It uploads progress and results to `POST /v1/worker/jobs/:id/{progress,result,fail}`, signed with HMAC
     (`WORKER_TOKEN`).
-- **Dispatcher (in Express, lightweight):**
-  - Polls `jobs3d` and claims each job with a lease.
-  - Sends it to the worker. The request returns at once; the worker answers 202.
-  - Honours concurrency (default 2 GPUs) and the budget.
-  - If the lease runs out with no progress, retries with backoff: 2 attempts, then fail.
-  - Recovers after an API restart, like today's worker.
+- **Dispatcher (`clofit-dispatch`, its own process and systemd service, separate from the API):**
+  - A BullMQ `Worker` on the three queues. The API only adds jobs (`Queue.add`, with `jobId` = the Mongo job
+    id, so a repeated tap doesn't add twice) and reads status from Mongo.
+  - For each job: sends it to the GPU worker (returns at once; the worker answers 202), then waits for the
+    worker's callbacks. The API's callback route writes progress to Mongo and to `job.updateProgress`.
+  - Concurrency: 2 GPU jobs, plus more for cheap `fit` jobs. The budget is checked before each dispatch.
+  - Attempts: 3, with exponential backoff (10 s, then 60 s). A job with no progress for 3 minutes counts as
+    failed and is retried.
+  - If the dispatcher crashes, BullMQ's stalled-job check hands the job to the next run. The GPU worker's
+    result callback is idempotent, so a duplicate run is safe.
+  - Runs on the AWS server. The Render backup API can add jobs to the same Redis, and the AWS dispatcher
+    runs them.
 - **Local development:** a CPU stand-in worker (same HTTP contract) returns small sample GLBs after a delay. The
   whole flow then runs and is tested on the laptop without a GPU.
 
@@ -259,7 +274,7 @@ viewing.
    - Show the user the GLBs and numbers: go or no-go on quality before building further.
 1. **Plumbing:**
    - job kinds;
-   - dispatcher;
+   - BullMQ queues and the `clofit-dispatch` service;
    - worker HTTP contract;
    - signed URLs and HMAC callbacks;
    - budget;
