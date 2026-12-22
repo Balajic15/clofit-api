@@ -1,4 +1,4 @@
-"""Real 3D with TRELLIS v1 (microsoft/TRELLIS, MIT; weights JeffreyXiang/TRELLIS-image-large, MIT;
+"""Real 3D with TRELLIS v1 (microsoft/TRELLIS, MIT; weights microsoft/TRELLIS-image-large, MIT;
 image encoder DINOv2, Apache-2.0). Nothing here is gated. Only the mesh is decoded: it carries colours
 per vertex, so the Gaussian and radiance-field decoders, nvdiffrast and diff-gaussian-rasterization
 (both non-commercial) are never used.
@@ -18,7 +18,7 @@ from pipelines import JobContext, Result, stub
 from pipelines.meshout import coloured_glbs
 
 GLB = "model/gltf-binary"
-MODEL = "JeffreyXiang/TRELLIS-image-large"
+MODEL = "microsoft/TRELLIS-image-large"
 VIEWS = ["front", "back", "left", "right"]
 Z_UP_TO_Y_UP = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float32)  # as TRELLIS's own to_glb
 
