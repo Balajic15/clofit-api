@@ -48,7 +48,7 @@ export interface TestEnv {
 }
 
 export const THREE_CFG: ThreeConfig = {
-  redisUrl: 'redis://unused',
+  redisUrls: ['redis://unused'],
   queuePrefix: 'test',
   workerUrl: 'http://worker.test',
   workerToken: 'w'.repeat(32),

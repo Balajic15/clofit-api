@@ -17,7 +17,7 @@ describe('loadThreeConfig', () => {
 
   it('uses the defaults from the design', () => {
     expect(loadThreeConfig(BASE)).toEqual({
-      redisUrl: BASE.REDIS_URL,
+      redisUrls: [BASE.REDIS_URL],
       queuePrefix: 'clofit',
       workerUrl: 'https://w.example',
       workerToken: 'k'.repeat(32),
@@ -25,6 +25,18 @@ describe('loadThreeConfig', () => {
       capUsd: 25,
       usdPerSecond: 0.000222,
     });
+  });
+
+  it('takes up to four Redis databases, split by job type', () => {
+    const urls = ['rediss://a:1', 'rediss://b:2', 'rediss://c:3', 'rediss://d:4'];
+    expect(loadThreeConfig({ ...BASE, REDIS_URL: '', REDIS_URLS: urls.join(' , ') })?.redisUrls).toEqual(urls);
+    expect(() => loadThreeConfig({ ...BASE, REDIS_URLS: [...urls, 'rediss://e:5'].join(',') })).toThrow(/REDIS_URLS/);
+    expect(() => loadThreeConfig({ ...BASE, REDIS_URLS: 'http://a:1' })).toThrow(/REDIS_URLS/);
+  });
+
+  it('needs TLS to Redis in production', () => {
+    expect(() => loadThreeConfig({ ...BASE, NODE_ENV: 'production' })).toThrow(/rediss/);
+    expect(loadThreeConfig({ ...BASE, NODE_ENV: 'production', REDIS_URL: 'rediss://x:1' })?.redisUrls).toEqual(['rediss://x:1']);
   });
 
   it('refuses a short worker token', () => {
@@ -42,8 +54,9 @@ describe('loadThreeConfig', () => {
   });
 
   it('needs https to the worker in production', () => {
-    expect(() => loadThreeConfig({ ...BASE, NODE_ENV: 'production', WORKER_URL: 'http://w.example' })).toThrow(/WORKER_URL/);
-    expect(loadThreeConfig({ ...BASE, NODE_ENV: 'production' })?.workerUrl).toBe('https://w.example');
+    const prod = { ...BASE, NODE_ENV: 'production', REDIS_URL: 'rediss://x:1' };
+    expect(() => loadThreeConfig({ ...prod, WORKER_URL: 'http://w.example' })).toThrow(/WORKER_URL/);
+    expect(loadThreeConfig(prod)?.workerUrl).toBe('https://w.example');
   });
 
   it('drops a trailing slash so paths join cleanly', () => {

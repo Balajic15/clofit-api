@@ -53,8 +53,15 @@ export interface GpuUsageDoc {
   usd: number;
 }
 
-/** Avatars and garment models need the GPU; fits run on cheap CPU workers. */
-export const QUEUE_OF: Record<Job3dKind, 'gpu' | 'fit'> = { avatar: 'gpu', garment3d: 'gpu', fit: 'fit' };
+/**
+ * Each job type has its own BullMQ queue, and each queue its own Redis database when there are enough
+ * (REDIS_URLS): free Redis plans limit commands per database, so splitting keeps each under its limit.
+ * "standby" takes any job whose own Redis doesn't answer.
+ */
+export type QueueName = Job3dKind | 'standby';
+export const QUEUES: QueueName[] = ['avatar', 'garment3d', 'fit', 'standby'];
+/** Jobs each queue runs at once: GPU work is costly, fits are cheap CPU work. */
+export const CONCURRENCY: Record<QueueName, number> = { avatar: 2, garment3d: 1, fit: 4, standby: 2 };
 
 /** Lower runs first: a shopper waiting on their avatar beats a shop's garment model. */
 export const PRIORITY: Record<Job3dKind, number> = { avatar: 1, garment3d: 5, fit: 1 };

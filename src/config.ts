@@ -21,7 +21,8 @@ export interface Config {
 }
 
 export interface ThreeConfig {
-  redisUrl: string;
+  /** 1 to 4 Redis databases, split by job type: avatar, garment3d, fit, standby (see three/queue.ts). */
+  redisUrls: string[];
   /** BullMQ key prefix: "clofit" in production, "clofit-dev" on a laptop sharing the same Redis. */
   queuePrefix: string;
   workerUrl: string;
@@ -128,16 +129,19 @@ function money(raw: string | undefined, fallback: number, name: string): number 
  * the API runs as before and /v1/3d/status says 3D is off.
  */
 export function loadThreeConfig(env: NodeJS.ProcessEnv): ThreeConfig | null {
-  const redisUrl = env.REDIS_URL?.trim() ?? '';
+  const redisUrls = (env.REDIS_URLS?.trim() || env.REDIS_URL?.trim() || '').split(',').map((u) => u.trim()).filter(Boolean);
   const workerUrl = (env.WORKER_URL?.trim() ?? '').replace(/\/+$/, '');
-  if (!redisUrl || !workerUrl) return null;
+  if (!redisUrls.length || !workerUrl) return null;
+  if (redisUrls.length > 4) throw new Error('REDIS_URLS takes at most 4 addresses (avatar, garment3d, fit, standby)');
+  if (redisUrls.some((u) => !/^rediss?:\/\//.test(u))) throw new Error('REDIS_URLS must be redis:// or rediss:// addresses');
+  if (env.NODE_ENV === 'production' && redisUrls.some((u) => !u.startsWith('rediss://'))) throw new Error('Redis must use TLS (rediss://) in production');
   const workerToken = env.WORKER_TOKEN ?? '';
   if (workerToken.length < 32) throw new Error('WORKER_TOKEN must be at least 32 characters');
   const publicApiUrl = (env.PUBLIC_API_URL?.trim() ?? '').replace(/\/+$/, '');
   if (!publicApiUrl) throw new Error('PUBLIC_API_URL must be set when 3D is on (the worker calls back to it)');
   if (env.NODE_ENV === 'production' && !workerUrl.startsWith('https://')) throw new Error('WORKER_URL must be an https address in production');
   return {
-    redisUrl,
+    redisUrls,
     queuePrefix: env.QUEUE_PREFIX?.trim() || 'clofit',
     workerUrl,
     workerToken,
