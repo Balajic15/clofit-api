@@ -11,6 +11,7 @@ import { looksRouter } from './looks/looks.js';
 import { meRouter } from './me.js';
 import { jobsRouter } from './jobs/routes.js';
 import { threeRouter } from './three/routes.js';
+import { workerRouter } from './three/worker-routes.js';
 import { ordersRouter, rackRouter, shopsRouter } from './shops/shops.js';
 
 export function createApp(deps: Deps, opts: { webOrigins?: string[]; trustProxy?: boolean; log?: boolean } = {}) {
@@ -19,6 +20,8 @@ export function createApp(deps: Deps, opts: { webOrigins?: string[]; trustProxy?
   app.disable('x-powered-by');
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(cors({ origin: opts.webOrigins ?? false, credentials: false }));
+  // The GPU worker's signed callbacks read their raw body, so they come before the JSON parser.
+  app.use('/v1/worker', workerRouter(deps));
   // Room for one base64 cut-out on agent messages.
   app.use(express.json({ limit: '2.5mb' }));
 
