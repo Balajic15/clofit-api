@@ -5,6 +5,8 @@ import { loadConfig } from './config.js';
 import { connectDb } from './db.js';
 import { safeError } from './http.js';
 import { JobWorker } from './jobs/worker.js';
+import { bullQueue } from './three/queue.js';
+import { httpWorker } from './three/worker-client.js';
 
 process.on('unhandledRejection', (e) => console.error(`unhandled rejection: ${safeError(e)}`));
 
@@ -16,6 +18,9 @@ if (process.env.NODE_ENV === 'production' && process.env.PHOTOROOM_ALLOW_SANDBOX
   console.warn('ai: using the Photoroom SANDBOX key: every try-on picture is watermarked');
 if (process.env.NODE_ENV === 'production' && !ai.canDress) console.warn('ai: no try-on provider: set PHOTOROOM_API_KEY; try-on is switched off');
 console.log(`ai: dress via [${config.ai.dress.join(', ') || 'none'}], 3D via [${config.ai.model.join(', ') || 'none'}]`);
+// 3D avatars and garment models: this process only stores and queues jobs; clofit-dispatch runs them.
+const three = config.three ? { cfg: config.three, queue: bullQueue(config.three), worker: httpWorker(config.three) } : undefined;
+console.log(`3d: ${three ? `on, ${config.three!.redisUrls.length} Redis database(s)` : 'off (REDIS_URLS/WORKER_URL not set)'}`);
 
 const app = createApp(
   {
@@ -27,6 +32,7 @@ const app = createApp(
     worker,
     aiDailyLimit: config.ai.dailyLimit,
     rateLimits: true,
+    three,
   },
   { webOrigins: config.webOrigins, trustProxy: ['1', 'true'].includes(process.env.TRUST_PROXY ?? '') },
 );
@@ -43,6 +49,7 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     // Hand running jobs back to the queue first, so the other server (or this one after restart) continues them.
     void worker
       .stop()
+      .then(() => three?.queue.close())
       .catch(() => undefined)
       .finally(() => server.close(() => void db.client.close().then(() => process.exit(0))));
     // Do not hang on a slow client during a deploy.

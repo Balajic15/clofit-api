@@ -20,7 +20,7 @@ import { optionalAuth, requireAuth, requireShopRole } from '../auth/auth.js';
 import { parseId } from '../db.js';
 import type { Deps } from '../deps.js';
 import { canSeeGarment, readFile } from '../garments/fabrics.js';
-import { HttpError, notFound, parseBody } from '../http.js';
+import { HttpError, notFound, parseBody, safeError } from '../http.js';
 import { CUTOUT_LIMITS, PERSON_LIMITS, checkImage } from '../images.js';
 import { day, giveBack, reserve } from '../jobs/store.js';
 import { limiter } from '../limits.js';
@@ -76,7 +76,10 @@ export function threeRouter(deps: Deps): Router {
     if (allowance && !(await reserve(deps.db, kind, limit, now()))) throw new HttpError(429, 'busy', BUSY);
     const { job: doc, reused } = await createOrReuse(deps.db, job, inputs, now());
     if (reused && allowance) await giveBack(deps.db, kind, d);
-    if (!reused) await t.queue.add(kind, doc._id.toHexString());
+    if (!reused) {
+      // If every Redis is down the job still waits in Mongo; the dispatcher adds it again within minutes.
+      await t.queue.add(kind, doc._id.toHexString()).catch((e) => console.warn(`3d: queueing ${kind} failed, left for requeue: ${safeError(e)}`));
+    }
     res.status(reused ? 200 : 202).json({ ...out(doc), key: jobKey3d(deps.jwtSecret, doc._id) });
     return doc;
   }

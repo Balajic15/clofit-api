@@ -1,0 +1,34 @@
+[Unit]
+Description=CloFit 3D job dispatcher
+After=network-online.target clofit-api.service
+Wants=network-online.target
+
+[Service]
+User=clofit
+Group=clofit
+WorkingDirectory=/opt/clofit/api
+EnvironmentFile=/etc/clofit/api.env
+Environment=NODE_ENV=production
+# Leave room for other apps on a small instance.
+Environment=NODE_OPTIONS=--max-old-space-size=120
+ExecStart=/usr/bin/node dist/dispatch.js
+Restart=always
+RestartSec=3
+MemoryMax=200M
+TimeoutStopSec=15
+
+# The app writes no files: lock the rest of the system away from it.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

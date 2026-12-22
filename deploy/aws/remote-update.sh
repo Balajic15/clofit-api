@@ -37,9 +37,19 @@ if [ -d "$APP" ]; then mv "$APP" "$PREV"; fi
 mv "$NEW" "$APP"
 systemctl restart clofit-api
 
+# The 3D job dispatcher runs from the same code as its own service (it idles while 3D is off).
+DISPATCH_UNIT="$APP/deploy/aws/clofit-dispatch.service"
+if [ -f "$DISPATCH_UNIT" ]; then
+  install -m 0644 "$DISPATCH_UNIT" /etc/systemd/system/clofit-dispatch.service
+  systemctl daemon-reload
+  systemctl enable clofit-dispatch >/dev/null 2>&1 || true
+  systemctl restart clofit-dispatch
+fi
+
 for _ in $(seq 1 30); do
   if curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
     echo "== Healthy on port $PORT"
+    if [ -f "$DISPATCH_UNIT" ]; then echo "== Dispatcher: $(systemctl is-active clofit-dispatch || true)"; fi
     exit 0
   fi
   sleep 1
@@ -52,5 +62,6 @@ if [ -d "$PREV" ]; then
   rm -rf "$APP"
   mv "$PREV" "$APP"
   systemctl restart clofit-api
+  if systemctl list-unit-files clofit-dispatch.service >/dev/null 2>&1; then systemctl restart clofit-dispatch || true; fi
 fi
 exit 1

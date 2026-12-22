@@ -56,6 +56,17 @@ describe('avatars', () => {
     expect(env.three!.queue.added).toEqual([{ kind: 'avatar', jobId: first.body.id }]);
   });
 
+  it('still takes the photo when Redis is down (the dispatcher re-adds the job later)', async () => {
+    env = await startEnv({ three: true });
+    env.three!.queue.add = async () => {
+      throw new Error('Redis did not answer in time');
+    };
+    const me = await register(env);
+    const res = await postAvatar(me.auth);
+    expect(res.status).toBe(202);
+    expect((await env.db.jobs3d.findOne({ _id: new ObjectId(res.body.id as string) }))?.status).toBe('queued');
+  });
+
   it('needs a login and a real picture', async () => {
     env = await startEnv({ three: true });
     const me = await register(env);

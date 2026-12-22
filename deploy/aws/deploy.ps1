@@ -23,7 +23,7 @@ try {
 Write-Host '== Packing'
 if (Test-Path $archive) { Remove-Item $archive }
 # Code only: never .env, node_modules or tests.
-tar --no-fflags -czf $archive -C $api package.json package-lock.json dist
+tar --no-fflags -czf $archive -C $api package.json package-lock.json dist deploy/aws/remote-update.sh deploy/aws/clofit-dispatch.service
 if ($LASTEXITCODE -ne 0) { throw 'Packing failed' }
 
 Write-Host "== Copying to $Server"
@@ -31,6 +31,7 @@ scp -i $Key $archive "${User}@${Server}:~/clofit-api.tgz"
 if ($LASTEXITCODE -ne 0) { throw 'Copy failed' }
 
 Write-Host '== Installing on the server'
-ssh -i $Key "${User}@${Server}" 'sudo bash /opt/clofit/remote-update.sh /home/ubuntu/clofit-api.tgz'
+# Install the update script from this archive first, so the server always runs the version in the repo.
+ssh -i $Key "${User}@${Server}" 'tar -xzf ~/clofit-api.tgz -O deploy/aws/remote-update.sh > /tmp/clofit-remote-update.sh && sudo install -m 0755 /tmp/clofit-remote-update.sh /opt/clofit/remote-update.sh && sudo bash /opt/clofit/remote-update.sh /home/ubuntu/clofit-api.tgz'
 if ($LASTEXITCODE -ne 0) { throw 'The server did not take the new version (it kept the old one if there was one)' }
 Write-Host '== Done'

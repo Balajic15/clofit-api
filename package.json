@@ -7,6 +7,8 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
+    "dispatch": "node dist/dispatch.js",
+    "dev:dispatch": "tsx watch src/dispatch.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.dev.json",
     "demo": "tsx demo.ts",

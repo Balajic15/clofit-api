@@ -57,6 +57,9 @@ echo "== Service"
 sudo install -m 0644 "$HERE/clofit-api.service" /etc/systemd/system/clofit-api.service
 sudo systemctl daemon-reload
 sudo systemctl enable clofit-api >/dev/null
+sudo install -m 0644 "$HERE/clofit-dispatch.service" /etc/systemd/system/clofit-dispatch.service
+sudo systemctl daemon-reload
+sudo systemctl enable clofit-dispatch >/dev/null
 
 CADDYFILE=/etc/caddy/Caddyfile
 if [ -z "$DOMAIN" ]; then
